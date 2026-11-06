@@ -114,6 +114,9 @@ internal static partial class Program
             Game = AS.GameManager.GetGame(AS.GameType.ArknightsEndfield), Silent = true,
             SkipProcess = false, ThrowOnLoadError = true, PerFileAllocBudgetBytes = (long)memoryGb * 1024 * 1024 * 1024,
         };
+        // Endfield custom controllers are engine state machines. Explicit clip
+        // conversion needs Animator/Avatar, not controller deserialization.
+        manager.SkippedObjectTypes.UnionWith(new[] { AS.ClassIDType.AnimatorController, AS.ClassIDType.AnimatorOverrideController });
         try
         {
             Console.WriteLine($"Preparing {sources.Length} bundles in {scratch}");
@@ -146,6 +149,7 @@ internal static partial class Program
             destination.Write("load-report.json", "model:load", stream => JsonSerializer.Serialize(stream, new
             {
                 serialized_files = manager.assetsFileList.Count,
+                metadata_only_types = manager.SkippedObjectTypes.Select(type => type.ToString()).Order(StringComparer.Ordinal).ToArray(),
                 classes = manager.assetsFileList.SelectMany(file => file.Objects).GroupBy(obj => obj.type.ToString())
                     .OrderBy(group => group.Key, StringComparer.Ordinal).ToDictionary(group => group.Key, group => group.Count()),
                 failed_required_objects = failedObjects,

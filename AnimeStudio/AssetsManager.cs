@@ -19,6 +19,9 @@ namespace AnimeStudio
         // malformed serialized files as opaque resource streams.
         public bool ThrowOnLoadError = false;
         public bool ResolveDependencies = false;
+        // Per-manager parsing policy. Retain object identity and raw data without
+        // constructing unsupported classes; other managers keep their own policy.
+        public HashSet<ClassIDType> SkippedObjectTypes { get; } = new();
         public string SpecifyUnityVersion;
         /// <summary>
         /// 单个 SerializedFile 解析时的线程分配预算（字节）。0 = 不限制。
@@ -736,6 +739,7 @@ namespace AnimeStudio
                     {
                         Object obj = objectReader.type switch
                         {
+                            _ when SkippedObjectTypes.Contains(objectReader.type) => new Object(objectReader),
                             ClassIDType.Animation when ClassIDType.Animation.CanParse() => new Animation(objectReader),
                             ClassIDType.AnimationClip when ClassIDType.AnimationClip.CanParse() => new AnimationClip(objectReader),
                             ClassIDType.Animator when ClassIDType.Animator.CanParse() => new Animator(objectReader),

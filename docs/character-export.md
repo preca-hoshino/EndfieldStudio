@@ -42,9 +42,10 @@ dotnet --roll-forward Major AnimeStudio.Endfield.Cli/bin/Release/net9.0/endfield
 Use `--list` first to write the selection without loading Unity objects or
 exporting FBX. Use a new output directory when changing the selection. A run
 replaces reports but does not remove files from previous runs.
-`--max-memory-gb` limits a single parsed file's allocation budget; it is not a
-total process-memory cap. Split animation export keeps only one clip's decoded
-keyframes at a time.
+`--max-memory-gb` sets parser allocation guards, including cumulative object
+reading and individual files. It measures allocations rather than resident
+process memory. Split animation export keeps only one clip's decoded keyframes
+at a time.
 
 When an update layer is present, its manifest and file index are authoritative.
 Unchanged physical chunks may remain in the base installation. The overlay
@@ -90,6 +91,9 @@ objects that failed to parse make the run fail. It distinguishes unavailable
 geometry/material/bone references from game components such as colliders and
 LODGroup, which remain informational. Nonzero exit codes and report errors must
 be addressed before considering an export complete.
+Custom AnimatorController and AnimatorOverrideController objects retain their
+metadata identity without deserializing the game's engine state machines.
+Explicit AnimationClips are decoded independently of those controllers.
 
 All source LODs and shadow proxy meshes are retained. An FBX importer may show
 them simultaneously; select LOD0 for normal viewing and hide other LODs and shadow
@@ -174,3 +178,15 @@ files to verify that equal shape names on different meshes stay isolated:
 The repository ignores `ExtractedAssets/` in its entirety. Keep game content,
 temporary bundles, local catalogs, Blender files and verification reports there;
 commit only reusable code, original tests and documentation.
+
+Audit a completed output tree and optionally write streaming SHA-256 checksums:
+
+```powershell
+python tools/audit_model_exports.py --root ExtractedAssets/Characters `
+  --out ExtractedAssets/Characters/audit.json --hashes
+```
+
+The audit checks completion reports, every referenced binary FBX header and all
+PNG chunk CRCs. It lists clips with no FBX and their source binding classes.
+This format/integrity audit complements the actual Blender import and deformation
+checks above.
