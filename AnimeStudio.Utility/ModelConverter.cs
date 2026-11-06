@@ -23,6 +23,17 @@ namespace AnimeStudio
         private Dictionary<Texture2D, string> textureNameDictionary = new Dictionary<Texture2D, string>();
         private Dictionary<Transform, ImportedFrame> transformDictionary = new Dictionary<Transform, ImportedFrame>();
         Dictionary<uint, string> morphChannelNames = new Dictionary<uint, string>();
+        private AssetsManager sourceManager;
+        private bool skeletalMorphResolved;
+        public EndfieldSkeletalMorphConfig SkeletalMorphConfiguration { get; private set; }
+        public EndfieldSkeletalMorphBakeReport LastSkeletalMorphBake { get; private set; }
+
+        public void ConfigureSkeletalMorph(EndfieldSkeletalMorphConfig configuration)
+        {
+            configuration?.Bind(RootFrame);
+            SkeletalMorphConfiguration = configuration;
+            skeletalMorphResolved = true;
+        }
 
         public ModelConverter(GameObject m_GameObject, Options options, AnimationClip[] animationList = null)
         {
@@ -114,6 +125,7 @@ namespace AnimeStudio
 
         private void InitWithGameObject(GameObject m_GameObject, bool hasTransformHierarchy = true)
         {
+            sourceManager = m_GameObject.assetsFile?.assetsManager;
             var m_Transform = m_GameObject.m_Transform;
             if (!hasTransformHierarchy)
             {
@@ -813,8 +825,14 @@ namespace AnimeStudio
 
         private void ConvertAnimations()
         {
+            if (animationClipHashSet.Count > 0 && !skeletalMorphResolved)
+            {
+                SkeletalMorphConfiguration = EndfieldSkeletalMorphConfig.Discover(sourceManager, avatar, RootFrame);
+                skeletalMorphResolved = true;
+            }
             foreach (var animationClip in animationClipHashSet)
             {
+                LastSkeletalMorphBake = null;
                 var iAnim = new ImportedKeyframedAnimation();
                 var name = animationClip.m_Name;
                 if (AnimationList.Exists(x => x.Name == name))
@@ -833,6 +851,15 @@ namespace AnimeStudio
                 iAnim.SampleRate = animationClip.m_SampleRate;
                 iAnim.TrackList = new List<ImportedAnimationKeyframedTrack>();
                 AnimationList.Add(iAnim);
+                if (SkeletalMorphConfiguration != null)
+                {
+                    EndfieldSkeletalMorphBakeReport facialReport = null;
+                    try
+                    {
+                        if (SkeletalMorphConfiguration.TryBake(animationClip, iAnim, out facialReport)) continue;
+                    }
+                    finally { LastSkeletalMorphBake = facialReport; }
+                }
                 if (EndfieldAclDecoder.HasData(animationClip))
                 {
                     EndfieldAclDecoder.Process(animationClip, (binding, time, values, offset) =>
