@@ -16,8 +16,14 @@ internal sealed class OriginalAssetManifest
     private const int MaxManifestBytes = 256 * 1024 * 1024;
     private static readonly Encoding Utf16 = new UnicodeEncoding(false, false, true);
     private readonly Dictionary<string, IReadOnlyList<string>> paths;
+    private readonly Dictionary<string, IReadOnlyList<string>> dependencies;
 
-    private OriginalAssetManifest(Dictionary<string, IReadOnlyList<string>> paths) => this.paths = paths;
+    private OriginalAssetManifest(Dictionary<string, IReadOnlyList<string>> paths,
+        Dictionary<string, IReadOnlyList<string>> dependencies)
+    {
+        this.paths = paths;
+        this.dependencies = dependencies;
+    }
 
     public IReadOnlyDictionary<string, IReadOnlyList<string>> PathsByBundle => paths;
 
@@ -30,11 +36,44 @@ internal sealed class OriginalAssetManifest
     public static OriginalAssetManifest Load(Stream source)
     {
         var reader = new ManifestReader(Decompress(source, MaxManifestBytes));
-        return new OriginalAssetManifest(reader.Read());
+        var paths = reader.Read();
+        return new OriginalAssetManifest(paths, reader.Dependencies);
     }
 
     public IReadOnlyList<string> GetAssetPaths(string bundleName) =>
         paths.TryGetValue(NormalizeBundleName(bundleName), out var found) ? found : Array.Empty<string>();
+
+    /// <summary>Direct bundle references, excluding the manifest's reverse-dependent list.</summary>
+    public IReadOnlyList<string> GetDependencies(string bundleName) =>
+        dependencies.TryGetValue(NormalizeBundleName(bundleName), out var found) ? found : Array.Empty<string>();
+
+    /// <summary>
+    /// Includes the roots and every reachable direct dependency. Cycles and shared
+    /// dependencies are visited once; output order is independent of root order.
+    /// Unknown roots fail rather than silently producing incomplete model exports.
+    /// </summary>
+    public IReadOnlyList<string> GetDependencyClosure(IEnumerable<string> bundleNames)
+    {
+        ArgumentNullException.ThrowIfNull(bundleNames);
+        var pending = new Stack<string>();
+        foreach (string bundle in bundleNames)
+        {
+            string normalized = NormalizeBundleName(bundle);
+            if (!dependencies.ContainsKey(normalized))
+                throw new InvalidDataException($"BundleManifest contains no bundle: {bundle}");
+            pending.Push(normalized);
+        }
+        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        while (pending.TryPop(out string? bundle))
+        {
+            if (!visited.Add(bundle)) continue;
+            foreach (string dependency in dependencies[bundle]) pending.Push(dependency);
+        }
+        // Keep canonical manifest spelling even if a caller supplied another case.
+        return Array.AsReadOnly(visited.Select(bundle => dependencies.GetAlternateLookup<ReadOnlySpan<char>>()
+                .TryGetValue(bundle.AsSpan(), out string? canonical, out _) ? canonical : bundle)
+            .OrderBy(bundle => bundle, StringComparer.Ordinal).ToArray());
+    }
 
     public bool TryResolve(string bundleName, string objectName, out string originalPath)
     {
@@ -105,6 +144,7 @@ internal sealed class OriginalAssetManifest
     private sealed class ManifestReader(byte[] data)
     {
         private readonly record struct Section(int Start, int End);
+        public Dictionary<string, IReadOnlyList<string>> Dependencies { get; } = new(StringComparer.OrdinalIgnoreCase);
 
         private void RequireRange(long offset, long length, int end)
         {
@@ -195,6 +235,30 @@ internal sealed class OriginalAssetManifest
                     throw new InvalidDataException("BundleManifest bundle indexes are not contiguous");
                 int stringCursor = RelativeOffset(strings, Number(row + 4, bundles.End));
                 bundleNames[index] = VirtualPath(String(ref stringCursor, strings.End), bundle: true);
+            }
+            if (bundleNames.Distinct(StringComparer.OrdinalIgnoreCase).Count() != bundleCount)
+                throw new InvalidDataException("BundleManifest contains duplicate bundle names");
+            for (int index = 0; index < bundleCount; index++)
+            {
+                int row = bundles.Start + 4 + index * 48;
+                // +8 is the precomputed transitive list; +12 points in the
+                // opposite direction (bundles depending on this one). +16 is
+                // the direct dependency array used to reconstruct the graph.
+                int arrayAt = RelativeOffset(strings, Number(row + 16, bundles.End));
+                int dependencyCount = Number(arrayAt, strings.End);
+                RequireRange(arrayAt + 4L, dependencyCount * 4L, strings.End);
+                if (dependencyCount > bundleCount)
+                    throw new InvalidDataException("BundleManifest dependency count exceeds the bundle table");
+                var indexes = new HashSet<int>();
+                for (int dependency = 0; dependency < dependencyCount; dependency++)
+                {
+                    int target = Number(arrayAt + 4 + dependency * 4, strings.End);
+                    if (target >= bundleCount)
+                        throw new InvalidDataException("BundleManifest dependency references an unknown bundle");
+                    indexes.Add(target);
+                }
+                Dependencies.Add(bundleNames[index], Array.AsReadOnly(indexes.Select(target => bundleNames[target])
+                    .OrderBy(name => name, StringComparer.Ordinal).ToArray()));
             }
 
             int count = Number(assets.Start, assets.End);

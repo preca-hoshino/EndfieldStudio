@@ -50,6 +50,7 @@ internal static class OriginalManifestRegression
         Reject(Build("/root/escape.tga").Body, _ => { }, "absolute source path");
         Reject(Build("C:/escape.tga").Body, _ => { }, "drive-qualified source path");
         Console.WriteLine("PASS: original BundleManifest paths, slotted records, Unicode, ambiguity, corrupt indexes, and path containment");
+        OriginalManifestDependencyRegression.Run();
     }
 
     private static OriginalAssetManifest Load(byte[] raw)
@@ -102,6 +103,9 @@ internal static class OriginalManifestRegression
             stringWriter.Write(bytes.Length);
             stringWriter.Write(bytes);
         }
+        int emptyDependencies = (int)strings.Position;
+        stringWriter.Write(0);
+        stringWriter.Write((ushort)0);
 
         using var assets = new MemoryStream();
         using var assetWriter = new BinaryWriter(assets, Encoding.UTF8, leaveOpen: true);
@@ -126,7 +130,8 @@ internal static class OriginalManifestRegression
         for (int index = 0; index < names.Length; index++)
         {
             bundleWriter.Write(index); bundleWriter.Write(nameOffsets[index]);
-            bundleWriter.Write(new byte[40]);
+            bundleWriter.Write(emptyDependencies); bundleWriter.Write(emptyDependencies); bundleWriter.Write(emptyDependencies);
+            bundleWriter.Write(new byte[28]);
         }
 
         using var output = new MemoryStream();
