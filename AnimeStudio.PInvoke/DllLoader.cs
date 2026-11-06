@@ -26,18 +26,25 @@ namespace AnimeStudio.PInvoke
 
         private static string GetDirectedDllDirectory()
         {
+            var subDir = Environment.Is64BitProcess ? "x64" : "x86";
+            // AppContext also points at the application when it is launched as
+            // `dotnet application.dll`; MainModule points at dotnet.exe then.
+            var applicationDir = AppContext.BaseDirectory;
+            foreach (var candidate in new[]
+            {
+                Path.Combine(applicationDir, "bin", subDir),
+                Path.Combine(applicationDir, subDir)
+            })
+            {
+                if (Directory.Exists(candidate))
+                    return candidate;
+            }
+
+            // Preserve the original layout for embedded/native hosts.
             var localPath = Process.GetCurrentProcess().MainModule.FileName;
             var localDir = Path.GetDirectoryName(localPath);
-
-            var subDir = Environment.Is64BitProcess ? "x64" : "x86";
-
-            if (Path.Exists(Path.Combine(localDir, "bin")))
-            {
-                return Path.Combine(localDir, "bin", subDir);
-            } else
-            {
-                return Path.Combine(localDir, subDir);
-            }
+            var binDir = Path.Combine(localDir, "bin", subDir);
+            return Directory.Exists(binDir) ? binDir : Path.Combine(localDir, subDir);
         }
 
         private static partial class Win32
