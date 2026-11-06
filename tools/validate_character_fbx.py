@@ -181,6 +181,17 @@ def motion_mesh_samples(curves, rig, meshes):
 
 def sample_motion(action, armatures, sample_count, meshes):
     result = []
+    from mathutils import Vector
+    bpy.context.view_layer.update()
+    bounds = [tuple(obj.matrix_world @ Vector(corner)) for obj in meshes for corner in obj.bound_box]
+    minimum = [min(point[axis] for point in bounds) for axis in range(3)] if bounds else [0.0] * 3
+    maximum = [max(point[axis] for point in bounds) for axis in range(3)] if bounds else [0.0] * 3
+    diagonal = math.sqrt(sum((high - low) ** 2 for low, high in zip(minimum, maximum)))
+    # Blender vertex/matrix storage uses single precision. Require motion above
+    # both one millionth of the imported model's size and several float ULPs at
+    # its world position, so centimetre/meter imports use the same relative test.
+    precision_floor = max((abs(value) for point in bounds for value in point), default=0.0) * 2 ** -20
+    vertex_tolerance = max(diagonal * 1e-6, precision_floor, 1e-12)
     for slot, curves in action_channels(action):
         if slot is not None and slot.target_id_type != "OBJECT":
             continue
@@ -255,7 +266,7 @@ def sample_motion(action, armatures, sample_count, meshes):
                                 continue
                             distance = math.sqrt(sum((a - b) ** 2 for a, b in zip(values, baseline_vertices[key])))
                             maximum_vertex_distance = max(maximum_vertex_distance, distance)
-                            if distance > 1e-5:
+                            if distance > vertex_tolerance:
                                 changed_vertices.add(key)
                 result.append({
                     "action": action.name, "armature": rig.name,
@@ -268,6 +279,8 @@ def sample_motion(action, armatures, sample_count, meshes):
                     "animated_influence_vertices": {obj.name: count for obj, _, count in mesh_samples},
                     "sampled_vertices": len(baseline_vertices or {}), "changed_vertices": len(changed_vertices),
                     "maximum_vertex_distance": maximum_vertex_distance,
+                    "vertex_motion_tolerance": vertex_tolerance,
+                    "model_world_bounds": {"minimum": minimum, "maximum": maximum, "diagonal": diagonal},
                     "nonfinite_deformation": nonfinite_deformation,
                 })
             finally:

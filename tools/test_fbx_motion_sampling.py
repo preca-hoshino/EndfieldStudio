@@ -55,4 +55,14 @@ assert result and result[0]["changed_bones"] == 1, result
 assert result[0]["changed_vertices"] == 12, result
 assert result[0]["animated_influence_vertices"][face.name] == 9, result
 assert result[0]["animated_influence_vertices"][rigid_face.name] == 3, result
+scale_root = bpy.data.objects.new("ScaleRoot", None)
+bpy.context.collection.objects.link(scale_root)
+for obj in [rig] + [obj for obj in meshes if obj.parent is None]:
+    obj.parent = scale_root
+scale_root.scale = (0.001, 0.001, 0.001)
+bpy.context.view_layer.update()
+scaled = sample_motion(action, [rig], 5, meshes)
+assert scaled[0]["changed_vertices"] == 12, scaled
+assert abs(scaled[0]["vertex_motion_tolerance"] / result[0]["vertex_motion_tolerance"] - 0.001) < 1e-6, scaled
 print("PASS: facial bone sampling proves small weighted face and rigid eyelash deformation despite three larger stationary meshes")
+print("PASS: world bounds and float precision define a scale-invariant deformation threshold")
