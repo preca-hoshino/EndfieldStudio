@@ -64,6 +64,16 @@ scoping, duplicate root names receive numeric output suffixes and retain their
 serialized identities in the reports. `--no-animations` exports
 related geometry and textures without converting the selected clips.
 
+For multiple independent rigs, `--animation-rules <json>` accepts an array of
+`RootPattern` / `AnimationPattern` regular-expression pairs. A clip is applied to
+a root only when both patterns in the same rule match. Roots with no rule remain
+in bind pose, and a matched root whose owned clips were not loaded is an error.
+This preserves summon, attachment and alternate-form motions on their actual
+skeletons. The character workflow uses the explicit rules in
+[character_related_animations.json](../tools/character_related_animations.json).
+Rules select loaded clips; include their original source paths in `--asset-path`
+when a library is outside the character's own filename group.
+
 ## Output
 
 Each model has a separate directory containing:
@@ -75,7 +85,10 @@ Each model has a separate directory containing:
   and offset, shader identity, and material parameters. This retains custom ramps,
   masks, face maps and other slots outside standard FBX material channels.
 - `renderers.json`: source activation, renderer visibility, mesh/material
-  identities, and explicitly labeled name-based LOD annotations.
+  identities, original mesh pointer IDs, and explicitly labeled name-based LOD
+  annotations.
+- `skeletal-morph.json`, when available: decoded virtual facial control names,
+  source configuration identity, bone base poses and additive pose deltas.
 - `model-report.json`: geometry, skin, texture, morph and animation counts,
   unresolved references, and errors.
 
@@ -101,6 +114,12 @@ proxies. Their names and visibility metadata remain available for automation.
 Standard FBX materials provide a starting point for rendering; reproducing the
 game's custom shaders requires the supplemental textures and material parameters.
 
+Some source prefabs contain renderers whose serialized mesh pointers are all
+null because gameplay supplies their geometry at runtime. The exporter preserves
+their hierarchy, materials and decoded textures, marks `GeometrySource` as
+`runtime_populated`, and records the exact null pointer IDs. This classification
+does not represent a recovered mesh; missing non-null mesh references still fail.
+
 ## ACL animation
 
 Endfield ACL transform and scalar buffers are decoded with the pinned native
@@ -116,6 +135,15 @@ gameplay scripts are separate from ordinary FBX bone and morph animation. Each
 animation report lists source binding classes and unsupported scalar bindings;
 a clip with no matching bone or morph keyframes is retained in the report and
 does not create an empty FBX. Constant-key clips remain usable static poses.
+
+Virtual skeletal facial clips require the matching authored face configuration.
+The managed-reference TypeTree reader decodes that configuration with bounds and
+schema checks. Control path hashes are resolved exactly, and their streamed
+cubic weights are sampled at the original clip rate before applying the authored
+bone translation, rotation and scale deltas to the target bind pose. Per-clip
+`SkeletalMorphBake` reports retain mapped controls, sampling and active unknown
+controls. An active unsupported control is an export error; a zero-valued unknown
+control is reported without inventing a bone mapping.
 
 ## Verification
 

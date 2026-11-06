@@ -16,7 +16,8 @@ public static class CharacterModelExporter
 
     public static CharacterModelExportReport Export(AssetsManager manager, string outputDirectory,
         string? rootPattern = null, bool splitAnimations = false, bool includeAnimations = true,
-        string? animationPattern = null, IReadOnlySet<string>? rootSourceFiles = null)
+        string? animationPattern = null, IReadOnlySet<string>? rootSourceFiles = null,
+        IReadOnlyList<CharacterModelAnimationRule>? animationRules = null)
     {
         ArgumentNullException.ThrowIfNull(manager);
         outputDirectory = Path.GetFullPath(outputDirectory);
@@ -25,13 +26,23 @@ public static class CharacterModelExporter
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(5));
         var animationFilter = animationPattern == null ? null : new Regex(animationPattern,
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(5));
+        if (animationRules is { Count: 0 })
+            throw new ArgumentException("Animation rules must contain at least one root/animation pattern.", nameof(animationRules));
+        var rules = animationRules?.Select(rule =>
+        {
+            if (string.IsNullOrWhiteSpace(rule.RootPattern) || string.IsNullOrWhiteSpace(rule.AnimationPattern))
+                throw new ArgumentException("Each animation rule requires nonempty RootPattern and AnimationPattern.", nameof(animationRules));
+            return (Root: new Regex(rule.RootPattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(5)),
+                Animation: new Regex(rule.AnimationPattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(5)));
+        }).ToArray();
         var rootSources = rootSourceFiles?.Select(Path.GetFullPath).ToHashSet(
             OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         var objects = manager.assetsFileList.SelectMany(file => file.Objects).ToArray();
         var availableClips = objects.OfType<AnimationClip>().OrderBy(clip => clip.m_Name, StringComparer.Ordinal)
             .ThenBy(clip => clip.assetsFile.fileName, StringComparer.Ordinal).ThenBy(clip => clip.m_PathID).ToArray();
-        var clips = includeAnimations ? availableClips.Where(clip => animationFilter == null ||
-            animationFilter.IsMatch(clip.m_Name)).ToArray() : Array.Empty<AnimationClip>();
+        var clips = includeAnimations ? availableClips.Where(clip =>
+            (animationFilter == null || animationFilter.IsMatch(clip.m_Name)) &&
+            (rules == null || rules.Any(rule => rule.Animation.IsMatch(clip.m_Name)))).ToArray() : Array.Empty<AnimationClip>();
         var report = new CharacterModelExportReport
         {
             SerializedFiles = manager.assetsFileList.Count,
@@ -40,6 +51,7 @@ public static class CharacterModelExporter
             SelectedAnimationClips = clips.Length,
             IncludeAnimations = includeAnimations,
             AnimationPattern = animationPattern,
+            AnimationRules = animationRules?.ToArray(),
             RootPattern = rootPattern,
             RootSourceFiles = rootSources?.OrderBy(path => path, StringComparer.Ordinal).ToArray(),
         };
@@ -51,7 +63,8 @@ public static class CharacterModelExporter
                     Name = clip.m_Name,
                     SerializedFile = clip.assetsFile.fileName,
                     PathId = clip.m_PathID,
-                    Reason = includeAnimations ? "name_pattern" : "animations_disabled",
+                    Reason = !includeAnimations ? "animations_disabled" :
+                        animationFilter != null && !animationFilter.IsMatch(clip.m_Name) ? "name_pattern" : "root_animation_rules",
                 });
         if (includeAnimations && animationPattern != null && clips.Length == 0)
             report.Errors.Add("No loaded AnimationClip matches the animation name pattern.");
@@ -91,6 +104,11 @@ public static class CharacterModelExporter
                 Directory = folder,
             };
             report.Models.Add(entry);
+            var rootClips = rules == null ? clips : clips.Where(clip => rules.Any(rule =>
+                rule.Root.IsMatch(root.m_Name) && rule.Animation.IsMatch(clip.m_Name))).ToArray();
+            entry.SelectedAnimationClips = rootClips.Length;
+            if (includeAnimations && rules != null && rules.Any(rule => rule.Root.IsMatch(root.m_Name)) && rootClips.Length == 0)
+                entry.Errors.Add("No loaded AnimationClip matches the explicit animation rules for this model root.");
             var hierarchy = Descendants(root).ToArray();
             entry.HierarchyNodes = hierarchy.Length;
             InspectReferences(hierarchy, entry);
@@ -104,7 +122,7 @@ public static class CharacterModelExporter
             {
                 // Explicit clips also work when the game attaches its animation
                 // modules outside a conventional AnimatorController reference.
-                converted = new ModelConverter(root, options, splitAnimations ? Array.Empty<AnimationClip>() : clips);
+                converted = new ModelConverter(root, options, splitAnimations ? Array.Empty<AnimationClip>() : rootClips);
             }
             catch (Exception exception)
             {
@@ -146,7 +164,7 @@ public static class CharacterModelExporter
                 foreach (var animation in converted.AnimationList)
                 {
                     var animationReport = DescribeAnimation(animation, converted);
-                    var sourceClip = clips.FirstOrDefault(clip => clip.m_Name == animation.Name);
+                    var sourceClip = rootClips.FirstOrDefault(clip => clip.m_Name == animation.Name);
                     if (sourceClip != null) AttachSourceBindingMetadata(sourceClip, animationReport);
                     entry.Animations.Add(animationReport);
                 }
@@ -185,8 +203,14 @@ public static class CharacterModelExporter
                 entry.Errors.Add($"FBX export failed: {exception}");
             }
             if (splitAnimations)
-                ExportAnimationsStreaming(converted, clips, rootDirectory, outputDirectory, entry);
-            if (clips.Length > 0 && entry.Animations.All(animation => animation.Keyframes == 0))
+                ExportAnimationsStreaming(converted, rootClips, rootDirectory, outputDirectory, entry);
+            if (converted.SkeletalMorphConfiguration != null)
+            {
+                var configurationPath = Path.Combine(rootDirectory, "skeletal-morph.json");
+                WriteJson(configurationPath, converted.SkeletalMorphConfiguration);
+                entry.SkeletalMorphMetadataFile = Path.GetRelativePath(outputDirectory, configurationPath).Replace('\\', '/');
+            }
+            if (rootClips.Length > 0 && entry.Animations.All(animation => animation.Keyframes == 0))
                 entry.Errors.Add("Loaded AnimationClips produced no keyframes targeting this hierarchy. Animation extraction is incomplete.");
             WriteJson(Path.Combine(rootDirectory, "model-report.json"), entry);
         }
@@ -282,6 +306,7 @@ public static class CharacterModelExporter
         }
         finally
         {
+            if (animationReport != null) animationReport.SkeletalMorphBake = model.LastSkeletalMorphBake;
             model.AnimationList.Clear();
         }
     }
@@ -676,6 +701,7 @@ public sealed class CharacterModelExportReport
     public int SelectedAnimationClips { get; set; }
     public bool IncludeAnimations { get; set; }
     public string? AnimationPattern { get; set; }
+    public CharacterModelAnimationRule[]? AnimationRules { get; set; }
     public string? RootPattern { get; set; }
     public string[]? RootSourceFiles { get; set; }
     public List<CharacterAnimationSkipEntry> SkippedAnimations { get; } = new();
@@ -694,8 +720,10 @@ public sealed class CharacterModelExportEntry
     public string Directory { get; set; } = "";
     public string? ModelFile { get; set; }
     public string? RendererMetadataFile { get; set; }
+    public string? SkeletalMorphMetadataFile { get; set; }
     public bool MainModelIncludesAnimations { get; set; }
     public string GeometrySource { get; set; } = "serialized_mesh";
+    public int SelectedAnimationClips { get; set; }
     public int HierarchyNodes { get; set; }
     public int Renderers { get; set; }
     public int Meshes { get; set; }
@@ -721,6 +749,7 @@ public sealed class CharacterAnimationExportEntry
     public string? SerializedFile { get; set; }
     public long PathId { get; set; }
     public string? Error { get; set; }
+    public EndfieldSkeletalMorphBakeReport? SkeletalMorphBake { get; set; }
     public float SampleRate { get; set; }
     public int Tracks { get; set; }
     public int SourceTracks { get; set; }
@@ -733,6 +762,13 @@ public sealed class CharacterAnimationExportEntry
     public List<CharacterAnimationBindingSummary> SourceBindingClasses { get; set; } = new();
     public long Keyframes { get; set; }
     public float Duration { get; set; }
+}
+
+/// <summary>Explicit clip ownership for one or more model root names. Unmatched roots receive no clips.</summary>
+public sealed class CharacterModelAnimationRule
+{
+    public string RootPattern { get; set; } = "";
+    public string AnimationPattern { get; set; } = "";
 }
 
 public sealed class CharacterAnimationBindingSummary

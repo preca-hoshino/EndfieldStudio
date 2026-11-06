@@ -44,6 +44,7 @@ internal static partial class Program
                               [--base-vfs <fallback_streaming_assets>] [--split-animations]
                               [--no-animations]
                               [--animation-name <regex>]
+                              [--animation-rules <root_clip_rules.json>]
                               [--max-memory-gb N] [--scratch <dir>] [--keep-bundles]
                               (select original asset paths and all bundle dependencies;
                                export skinned FBX, animation, PNG textures and material maps)

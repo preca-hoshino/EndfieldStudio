@@ -47,7 +47,23 @@ internal static class CharacterModelScopeRegression
             var mismatchedName = CharacterModelExporter.Export(manager, Path.Combine(directory, "name-mismatch"), "^AnotherCharacter$",
                 includeAnimations: false, rootSourceFiles: new HashSet<string> { mainSource });
             Check(mismatchedName.Models.Count == 0, "Root source scope and name regex must both match");
+            var npcFile = manager.assetsFileList.Single(file => file.fileName == "npc-serialized");
+            npcFile.Objects.OfType<GameObject>().Single(item => item.m_Name == "SharedCharacter").m_Name = "OtherCharacter";
+            AddClip(manager.assetsFileList[0], 6, "BrushMotion");
+            AddClip(manager.assetsFileList[0], 7, "MonsterMotion");
+            var ruled = CharacterModelExporter.Export(manager, Path.Combine(directory, "ruled"), splitAnimations: true,
+                animationRules: [new() { RootPattern = "^SharedCharacter$", AnimationPattern = "^BrushMotion$" }]);
+            Check(ruled.SelectedAnimationClips == 1 && ruled.Models.Single(item => item.Name == "SharedCharacter").SelectedAnimationClips == 1 &&
+                  ruled.Models.Single(item => item.Name == "OtherCharacter").SelectedAnimationClips == 0,
+                "Explicit animation ownership must filter the loaded clips and leave unmatched roots in bind pose");
+            Check(ruled.SkippedAnimations.Single().Name == "MonsterMotion" && ruled.SkippedAnimations.Single().Reason == "root_animation_rules",
+                "Reports must distinguish clips excluded by root ownership rules");
+            var missingRule = CharacterModelExporter.Export(manager, Path.Combine(directory, "missing-rule"), splitAnimations: true,
+                animationRules: [new() { RootPattern = "^SharedCharacter$", AnimationPattern = "^MissingMotion$" }]);
+            Check(missingRule.Models.Single(item => item.Name == "SharedCharacter").Errors.Any(error => error.Contains("explicit animation rules")),
+                "An owned animation library absent from the load cannot silently pass as bind pose only");
             Console.WriteLine("PASS: duplicate-root source scoping, path normalization, provenance, empty selection, and source visibility metadata");
+            Console.WriteLine("PASS: root animation ownership, unrelated clip exclusion, bind-pose fallback, and missing owned motion errors");
         }
         finally { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); }
     }
@@ -104,6 +120,17 @@ internal static class CharacterModelScopeRegression
     }
 
     private static T New<T>() where T : class => (T)RuntimeHelpers.GetUninitializedObject(typeof(T));
+
+    private static void AddClip(SerializedFile file, long id, string name)
+    {
+        var clip = New<AnimationClip>();
+        clip.assetsFile = file;
+        clip.m_PathID = id;
+        clip.m_Name = name;
+        clip.type = ClassIDType.AnimationClip;
+        file.Objects.Add(clip);
+        file.ObjectsDic.Add(id, clip);
+    }
 
     private static void Check(bool condition, string message)
     {

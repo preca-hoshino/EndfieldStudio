@@ -12,7 +12,7 @@ internal static partial class Program
     private static int RunModel(string[] args)
     {
         string? vfs = null, baseVfs = null, output = null, assetPattern = null, rootPattern = null, scratchParent = null;
-        string? animationPattern = null, modelPattern = null;
+        string? animationPattern = null, modelPattern = null, animationRulesPath = null;
         bool list = false, keepBundles = false, splitAnimations = false, includeAnimations = true;
         int threads = Math.Min(Environment.ProcessorCount, 8), memoryGb = 32;
         for (int i = 0; i < args.Length; i++)
@@ -27,6 +27,7 @@ internal static partial class Program
                 case "--root-name": rootPattern = RequireValue(args, ref i, arg); break;
                 case "--model-path": modelPattern = RequireValue(args, ref i, arg); break;
                 case "--animation-name": animationPattern = RequireValue(args, ref i, arg); break;
+                case "--animation-rules": animationRulesPath = RequireValue(args, ref i, arg); break;
                 case "--scratch": scratchParent = RequireValue(args, ref i, arg); break;
                 case "--threads": threads = int.Parse(RequireValue(args, ref i, arg)); break;
                 case "--max-memory-gb": memoryGb = int.Parse(RequireValue(args, ref i, arg)); break;
@@ -41,6 +42,12 @@ internal static partial class Program
             throw new ArgumentException("model requires --vfs, --out and --asset-path");
         if (threads < 1 || threads > 128 || memoryGb < 1 || memoryGb > 1024)
             throw new ArgumentException("Invalid model thread count or memory budget");
+        var animationRules = animationRulesPath == null ? null :
+            JsonSerializer.Deserialize<List<CharacterModelAnimationRule>>(File.ReadAllText(animationRulesPath),
+                new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
+            ?? throw new ArgumentException("Animation rules must be a JSON array of RootPattern/AnimationPattern objects");
+        if (!includeAnimations && animationRules != null)
+            throw new ArgumentException("--animation-rules cannot be combined with --no-animations");
         var pattern = new Regex(assetPattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(10));
         if (rootPattern is not null) _ = new Regex(rootPattern, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(10));
         if (animationPattern is not null) _ = new Regex(animationPattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(10));
@@ -159,7 +166,8 @@ internal static partial class Program
             HashSet<string>? rootSourceFiles = modelRegex is null ? null : sources.Select((source, index) => (source, index))
                 .Where(item => modelBundles.Contains(ModelBundleName(item.source.Source.File.FileName)))
                 .Select(item => Path.GetFullPath(paths[item.index])).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var report = CharacterModelExporter.Export(manager, output, rootPattern, splitAnimations, includeAnimations, animationPattern, rootSourceFiles);
+            var report = CharacterModelExporter.Export(manager, output, rootPattern, splitAnimations, includeAnimations,
+                animationPattern, rootSourceFiles, animationRules);
             destination.Write("model-report.json", "model:report", stream => JsonSerializer.Serialize(stream, report, OriginalJson));
             Console.WriteLine($"Model report: {Path.Combine(output, "model-report.json")}");
             Console.WriteLine($"Exported {report.Models.Count} model hierarchies; success={report.Success}");
