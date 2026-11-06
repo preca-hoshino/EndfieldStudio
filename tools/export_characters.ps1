@@ -6,8 +6,9 @@ Exports the playable Si and Zhuang Fangyi models, motions and related models.
 Runs the generic Endfield model exporter against the installed game's current
 Persistent layer and StreamingAssets fallback. Main models include decoded,
 separate FBX motions; RelatedModels includes alternate forms, NPC versions,
-weapons, attachments and ability entities without applying the playable motions
-to their different skeletons. Unity particle-system behavior is not an FBX model.
+weapons, attachments and ability entities. Its motion rules pair each source
+library with the corresponding model rig. Unity particle-system behavior is
+not an FBX model.
 
 Every selected destination must be absent or empty. Existing exports are never
 merged or overwritten. Choose a fresh OutputRoot to repeat an export, or use
@@ -115,6 +116,10 @@ try {
     $cliProject = Join-Path $projectRoot 'AnimeStudio.Endfield.Cli/AnimeStudio.Endfield.Cli.csproj'
     $cliDll = Join-Path $projectRoot 'AnimeStudio.Endfield.Cli/bin/Release/net9.0/endfield-dump.dll'
     $scratch = Join-Path $projectRoot 'ExtractedAssets/_work'
+    $relatedAnimationRules = Join-Path $PSScriptRoot 'character_related_animations.json'
+    if (-not (Test-Path -LiteralPath $relatedAnimationRules -PathType Leaf)) {
+        throw "The related model motion rules are missing: $relatedAnimationRules"
+    }
 
     # These are original-path and clip-name patterns, never game encryption data.
     # The generic CLI matches names case-insensitively. Dialogue facial clips use
@@ -124,6 +129,7 @@ try {
             Name = 'Si'
             Folder = '祀'
             Token = 'jsspsi'
+            RelatedAssetPath = 'jsspsi|/monster/animations/(?:inklong|inkfeng)/'
             RootName = '^chr_0036_jsspsi_postmodel$'
             ModelPath = '/actors/postmodels/characters/chr_0036_jsspsi_postmodel\.prefab$'
             AnimationName = '^(?:a_actor_(?:jsspsi|girl)_|(?:dlgtl_|a_facialmorph_).*_chr_0036_jsspsi(?:_|$))'
@@ -133,6 +139,7 @@ try {
             Name = 'Zhuang'
             Folder = '庄方宜'
             Token = 'zhuangfy'
+            RelatedAssetPath = 'zhuangfy'
             RootName = '^chr_0030_zhuangfy_postmodel$'
             ModelPath = '/actors/postmodels/characters/chr_0030_zhuangfy_postmodel\.prefab$'
             AnimationName = '^(?:a_actor_(?:zhuangfy|lady)_|(?:dlgtl_|a_facialmorph_).*_chr_0030_zhuangfy(?:_|$))'
@@ -181,7 +188,7 @@ try {
             '--roll-forward', 'Major', $cliDll, 'model',
             '--vfs', $vfs,
             '--out', $job.Directory,
-            '--asset-path', $recipe.Token,
+            '--asset-path', $(if ($job.Main) { $recipe.Token } else { $recipe.RelatedAssetPath }),
             '--scratch', $scratch,
             '--threads', $Threads.ToString(),
             '--max-memory-gb', $MaxMemoryGb.ToString()
@@ -196,10 +203,13 @@ try {
             )
         }
         else {
-            # Includes Zhuang's ultimate model as a variant; its playable motions
-            # are exported once with the main rig. Enemy-specific Si geometry is
-            # retained separately, without mixing monster motions into that rig.
-            $arguments += @('--model-path', $recipe.RelatedModelPath, '--no-animations')
+            # Rig-scoped rules include dedicated ultimate/summon/attachment
+            # libraries. A root with no rule remains a bind-pose model.
+            $arguments += @(
+                '--model-path', $recipe.RelatedModelPath,
+                '--animation-rules', $relatedAnimationRules,
+                '--split-animations'
+            )
         }
 
         Write-Host "Exporting $($job.Label) to $($job.Directory)..."
