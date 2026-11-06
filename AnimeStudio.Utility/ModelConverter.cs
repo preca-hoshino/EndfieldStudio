@@ -786,6 +786,28 @@ namespace AnimeStudio
             }
         }
 
+        /// <summary>
+        /// Decodes one clip using this model's existing skeleton, avatar and morph
+        /// maps. Previously decoded keyframes are released before conversion so
+        /// callers can export large animation sets with bounded memory.
+        /// </summary>
+        public ImportedKeyframedAnimation ConvertSingleAnimation(AnimationClip animationClip)
+        {
+            ArgumentNullException.ThrowIfNull(animationClip);
+            animationClipHashSet.Clear();
+            AnimationList.Clear();
+            animationClipHashSet.Add(animationClip);
+            try
+            {
+                ConvertAnimations();
+                return AnimationList[0];
+            }
+            finally
+            {
+                animationClipHashSet.Clear();
+            }
+        }
+
         private void ConvertAnimations()
         {
             foreach (var animationClip in animationClipHashSet)
@@ -808,6 +830,15 @@ namespace AnimeStudio
                 iAnim.SampleRate = animationClip.m_SampleRate;
                 iAnim.TrackList = new List<ImportedAnimationKeyframedTrack>();
                 AnimationList.Add(iAnim);
+                if (EndfieldAclDecoder.HasData(animationClip))
+                {
+                    EndfieldAclDecoder.Process(animationClip, (binding, time, values, offset) =>
+                    {
+                        int curveIndex = 0;
+                        ReadCurveBindingData(iAnim, binding, time, values, offset, ref curveIndex);
+                    });
+                    continue;
+                }
                 if (animationClip.m_Legacy)
                 {
                     foreach (var m_CompressedRotationCurve in animationClip.m_CompressedRotationCurves)
@@ -874,17 +905,14 @@ namespace AnimeStudio
                         if (m_FloatCurve.classID == ClassIDType.SkinnedMeshRenderer) //BlendShape
                         {
                             var channelName = m_FloatCurve.attribute;
-                            int dotPos = channelName.IndexOf('.');
+                            int dotPos = channelName.LastIndexOf('.');
                             if (dotPos >= 0)
                             {
                                 channelName = channelName.Substring(dotPos + 1);
                             }
 
-                            var path = GetPathByChannelName(channelName);
-                            if (string.IsNullOrEmpty(path))
-                            {
-                                path = FixBonePath(animationClip, m_FloatCurve.path);
-                            }
+                            var path = GetPathByChannelName(channelName, FixBonePath(animationClip, m_FloatCurve.path));
+                            if (path == null) continue;
                             var track = iAnim.FindTrack(path, channelName);
                             if (track.BlendShape == null)
                             {
@@ -983,6 +1011,11 @@ namespace AnimeStudio
         private void ReadCurveData(ImportedKeyframedAnimation iAnim, AnimationClipBindingConstant m_ClipBindingConstant, int index, float time, float[] data, int offset, ref int curveIndex)
         {
             var binding = m_ClipBindingConstant.FindBinding(index);
+            ReadCurveBindingData(iAnim, binding, time, data, offset, ref curveIndex);
+        }
+
+        private void ReadCurveBindingData(ImportedKeyframedAnimation iAnim, GenericBinding binding, float time, float[] data, int offset, ref int curveIndex)
+        {
             if (binding.typeID == ClassIDType.SkinnedMeshRenderer) //BlendShape
             {
                 var channelName = GetChannelNameFromHash(binding.attribute);
@@ -991,17 +1024,14 @@ namespace AnimeStudio
                     curveIndex++;
                     return;
                 }
-                int dotPos = channelName.IndexOf('.');
+                int dotPos = channelName.LastIndexOf('.');
                 if (dotPos >= 0)
                 {
                     channelName = channelName.Substring(dotPos + 1);
                 }
 
-                var path = GetPathByChannelName(channelName);
-                if (string.IsNullOrEmpty(path))
-                {
-                    path = FixBonePath(GetPathFromHash(binding.path));
-                }
+                var path = GetPathByChannelName(channelName, FixBonePath(GetPathFromHash(binding.path)));
+                if (path == null) { curveIndex++; return; }
                 var track = iAnim.FindTrack(path, channelName);
                 if (track.BlendShape == null)
                 {
@@ -1144,19 +1174,15 @@ namespace AnimeStudio
             }
         }
 
-        private string GetPathByChannelName(string channelName)
+        private string GetPathByChannelName(string channelName, string preferredPath)
         {
-            foreach (var morph in MorphList)
-            {
-                foreach (var channel in morph.Channels)
-                {
-                    if (channel.Name == channelName)
-                    {
-                        return morph.Path;
-                    }
-                }
-            }
-            return null;
+            var matching = MorphList.Where(morph => morph.Channels.Any(channel => channel.Name == channelName)).ToArray();
+            // Multiple LOD meshes often share channel names. Respect the curve's
+            // renderer path instead of sending every curve to the first mesh.
+            if (preferredPath != null)
+                return matching.FirstOrDefault(morph => morph.Path == preferredPath)?.Path;
+            // A missing renderer binding can only be recovered unambiguously.
+            return matching.Length == 1 ? matching[0].Path : null;
         }
 
         private string GetChannelNameFromHash(uint attribute)

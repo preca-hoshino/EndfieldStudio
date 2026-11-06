@@ -59,6 +59,8 @@ internal static class OriginalManifestDependencyRegression
 
     private sealed record Fixture(byte[] Body, int BundleStart, int StringStart, int FirstArray);
 
+    internal static byte[] FixtureBody() => Build().Body;
+
     private static Fixture Build()
     {
         string[] names = ["main/root.ab", "main/material.ab", "initial/shared.ab", "main/texture.ab", "main/reverse.ab"];

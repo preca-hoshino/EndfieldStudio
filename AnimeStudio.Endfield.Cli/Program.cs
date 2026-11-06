@@ -39,6 +39,14 @@ internal static partial class Program
                                 [--raw] [--metadata] [--resources] [--full]
                                 (default: lean — decoded png/obj/bytes + Material/Mesh .json
                                  sidecars; undecoded objects are index-only with source offsets)
+          endfield-dump model --vfs <streaming_assets_path> --out <dir> --asset-path <regex>
+                              [--root-name <regex>] [--model-path <regex>] [--list] [--threads N]
+                              [--base-vfs <fallback_streaming_assets>] [--split-animations]
+                              [--no-animations]
+                              [--animation-name <regex>]
+                              [--max-memory-gb N] [--scratch <dir>] [--keep-bundles]
+                              (select original asset paths and all bundle dependencies;
+                               export skinned FBX, animation, PNG textures and material maps)
           endfield-dump audio   --vfs <streaming_assets_path> --out <dir>
                                 [--language all|chinese|english|japanese|korean]
                                 [--format wem|wav|mp3] [--block all|audio|initialaudio|auditaudio|voice|hotfixaudio|nonvoice]
@@ -90,6 +98,7 @@ internal static partial class Program
                 "inspect" => RunInspect(args.AsSpan(1)),
                 "extract" => await RunExtract(args[1..]),
                 "original" => RunOriginal(args[1..]),
+                "model" => RunModel(args[1..]),
                 "audio" => RunAudio(args.AsSpan(1)),
                 "video" => RunVideo(args.AsSpan(1)),
                 "inspect-bundle" => RunInspectBundle(args.AsSpan(1)),

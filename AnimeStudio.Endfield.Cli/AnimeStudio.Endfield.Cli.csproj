@@ -11,5 +11,14 @@
   <ItemGroup>
     <ProjectReference Include="..\AnimeStudio.Endfield\AnimeStudio.Endfield.csproj" />
     <ProjectReference Include="..\AnimeStudio\AnimeStudio.csproj" />
+    <ProjectReference Include="..\AnimeStudio.Utility\AnimeStudio.Utility.csproj" />
+    <ProjectReference Include="..\AnimeStudio.FBXWrapper\AnimeStudio.FBXWrapper.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="..\AnimeStudio.Libraries\x64\AnimeStudio.FBXNative.dll;..\AnimeStudio.Libraries\x64\acl.dll;..\AnimeStudio.Libraries\x64\sracl.dll;..\AnimeStudio.Libraries\x64\acldb.dll;..\AnimeStudio.Libraries\x64\acldb_zzz.dll;..\AnimeStudio.Libraries\x64\endfieldacl.dll">
+      <Link>x64\%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
   </ItemGroup>
 </Project>
