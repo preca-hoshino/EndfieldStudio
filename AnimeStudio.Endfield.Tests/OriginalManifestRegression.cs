@@ -51,6 +51,8 @@ internal static class OriginalManifestRegression
         Reject(Build("C:/escape.tga").Body, _ => { }, "drive-qualified source path");
         Console.WriteLine("PASS: original BundleManifest paths, slotted records, Unicode, ambiguity, corrupt indexes, and path containment");
         OriginalManifestDependencyRegression.Run();
+        VfsOverlayRegression.Run();
+        ModelSelectionRegression.Run();
     }
 
     private static OriginalAssetManifest Load(byte[] raw)
