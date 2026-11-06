@@ -40,11 +40,19 @@
     "AnimationPattern": "^A_monster_jsspsi_(?!skillink(?:lion|kirin)).+$"
   },
   {
+    "RootPattern": "^Att_widget_zhuangfy_postmodel$",
+    "AnimationPattern": "^A_item_widget_zhuangfy_01_relax_sp_01$"
+  },
+  {
     "RootPattern": "^Att_widget_zhuangfy2_postmodel$",
     "AnimationPattern": "^A_item_widget_zhuangfy_01_relax_sp_02$"
   },
   {
+    "RootPattern": "^Att_widget_zhuangfy_bubble_postmodel$",
+    "AnimationPattern": "^A_item_widget_zhuangfy_09_relax_sp_02$"
+  },
+  {
     "RootPattern": "^(?:chr_0030_zhuangfy_ult_postmodel(?:_memory_shell)?|abilityentity_chr_0030_zhuangfy_ult_postmodel)$",
-    "AnimationPattern": "^A_actor_zhuangfy_(?:battle_(?:.*_)?ult(?:_|$)|interact_ult_|ult_uncommon_trs$)"
+    "AnimationPattern": "^A_actor_zhuangfy_(?:battle_(?:.*_)?ult(?:_|$)|interact_ult_|ult_uncommon_trs$|02_cs_e10m4_1_sc012_03$)"
   }
 ]
