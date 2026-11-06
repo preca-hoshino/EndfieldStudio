@@ -123,6 +123,14 @@ public static class CharacterModelExporter
                 }
             }
 
+            bool runtimeGeometry = converted.MeshList.Count == 0 && HasOnlyNullMeshSources(hierarchy);
+            if (runtimeGeometry)
+            {
+                entry.GeometrySource = "runtime_populated";
+                foreach (var material in hierarchy.SelectMany(GetRenderers).SelectMany(renderer => renderer.m_Materials)
+                             .Select(pointer => pointer.TryGet(out var value) ? value : null).OfType<Material>().Distinct())
+                    converted.ConvertAdditionalMaterial(material);
+            }
             entry.Meshes = converted.MeshList.Count;
             entry.Vertices = converted.MeshList.Sum(mesh => (long)mesh.VertexList.Count);
             entry.Triangles = converted.MeshList.Sum(mesh => mesh.SubmeshList.Sum(submesh => (long)submesh.FaceList.Count));
@@ -144,9 +152,10 @@ public static class CharacterModelExporter
                 }
             if (entry.UnresolvedBoneBindings > 0)
                 entry.Errors.Add($"{entry.UnresolvedBoneBindings} skin bind poses have no resolved skeleton bone.");
-            if (entry.Meshes == 0)
+            if (entry.Meshes == 0 && !runtimeGeometry)
             {
                 entry.Errors.Add("The selected hierarchy produced no renderable meshes.");
+                WriteJson(Path.Combine(rootDirectory, "model-report.json"), entry);
                 continue;
             }
 
@@ -357,11 +366,10 @@ public static class CharacterModelExporter
             }).FirstOrDefault(item => item.match.Success && int.TryParse(item.match.Groups[1].Value, out _));
             foreach (var renderer in GetRenderers(gameObject))
             {
+                PPtr<Mesh>? meshPointer = renderer is SkinnedMeshRenderer skin
+                    ? skin.m_Mesh : gameObject.m_MeshFilter?.m_Mesh;
                 Mesh? mesh = null;
-                if (renderer is SkinnedMeshRenderer skin)
-                    skin.m_Mesh.TryGet(out mesh);
-                else if (gameObject.m_MeshFilter != null)
-                    gameObject.m_MeshFilter.m_Mesh.TryGet(out mesh);
+                meshPointer?.TryGet(out mesh);
                 result.Add(new
                 {
                     hierarchy_path = path,
@@ -379,6 +387,9 @@ public static class CharacterModelExporter
                     mesh_file = mesh?.assetsFile.fileName,
                     mesh_path_id = mesh?.m_PathID,
                     mesh_resolved = mesh != null,
+                    mesh_pointer_file_id = meshPointer?.m_FileID,
+                    mesh_pointer_path_id = meshPointer?.m_PathID,
+                    mesh_pointer_is_null = meshPointer?.IsNull,
                     material_slots = renderer.m_Materials.Select((pointer, index) =>
                     {
                         var resolved = pointer.TryGet(out var material);
@@ -493,12 +504,25 @@ public static class CharacterModelExporter
         // Colliders, LODGroups and gameplay behaviours may intentionally remain
         // generic Objects because no model exporter needs to decode them. Their
         // presence is distinct from an absent cross-bundle dependency.
-        if (role == "component" && pointer.TryGet<UnityObject>(out var existing))
+        if (pointer.TryGet<UnityObject>(out var existing) && (role == "component" ||
+            (role == "controller" && source.assetsFile.assetsManager.SkippedObjectTypes.Contains(existing.type))))
         {
             reference.TargetType = existing.type.ToString();
             entry.UnsupportedComponents.Add(reference);
         }
         else entry.UnresolvedReferences.Add(reference);
+    }
+
+    private static bool HasOnlyNullMeshSources(GameObject[] hierarchy)
+    {
+        var renderers = hierarchy.SelectMany(gameObject => GetRenderers(gameObject)
+            .Select(renderer => (gameObject, renderer))).ToArray();
+        return renderers.Length > 0 && renderers.All(item => item.renderer switch
+        {
+            SkinnedMeshRenderer skin => skin.m_Mesh.IsNull,
+            MeshRenderer => item.gameObject.m_MeshFilter?.m_Mesh.IsNull == true,
+            _ => false,
+        });
     }
 
     private static void NormalizeTextureNames(ModelConverter converted)
@@ -671,6 +695,7 @@ public sealed class CharacterModelExportEntry
     public string? ModelFile { get; set; }
     public string? RendererMetadataFile { get; set; }
     public bool MainModelIncludesAnimations { get; set; }
+    public string GeometrySource { get; set; } = "serialized_mesh";
     public int HierarchyNodes { get; set; }
     public int Renderers { get; set; }
     public int Meshes { get; set; }

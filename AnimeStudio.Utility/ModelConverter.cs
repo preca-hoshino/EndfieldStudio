@@ -644,6 +644,9 @@ namespace AnimeStudio
             return m_GameObject.m_Name;
         }
 
+        /// <summary>Preserves renderer materials even when their geometry is populated only at runtime.</summary>
+        public ImportedMaterial ConvertAdditionalMaterial(Material material) => ConvertMaterial(material);
+
         private ImportedMaterial ConvertMaterial(Material mat)
         {
             ImportedMaterial iMat;
