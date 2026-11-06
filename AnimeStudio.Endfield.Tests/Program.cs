@@ -53,6 +53,7 @@ VfsIndexV5Regression.Run();
 ShortResourceRegression.Run();
 EndfieldAclRegression.Run();
 MorphRoutingRegression.Run();
+CharacterModelScopeRegression.Run();
 
 // Optional bounded read-only validation against installed real bank packages.
 if (args.Length == 2 && args[0] == "--vfs")
