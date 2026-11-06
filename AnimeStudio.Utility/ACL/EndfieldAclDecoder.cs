@@ -32,8 +32,10 @@ namespace AnimeStudio
             {
                 var transforms = Decode(buffer.TransformBufferData, 12);
                 if (transforms.Tracks != buffer.OutputTrackCount) throw new InvalidDataException("Endfield ACL transform track count disagrees with its binding masks");
-                if (rootMotion != null && (rootMotion.Frames != transforms.Frames || rootMotion.SampleRate != transforms.SampleRate))
-                    throw new InvalidDataException("Endfield ACL root motion and skeletal transforms have different sample times");
+                // The auxiliary humanoid buffer has its own sample grid. Looping
+                // clips can omit its duplicate endpoint, and its sample rate can
+                // differ from the skeletal tracks. Decode validates both grids
+                // independently; only skeletal times drive the exported bones.
                 foreach (ushort rootIndex in new[] { buffer.RootPosIndex, buffer.RootRotIndex, buffer.RootScaleIndex })
                     if (rootIndex != ushort.MaxValue && rootIndex >= transforms.Tracks)
                         throw new InvalidDataException("Endfield ACL root transform index is outside the skeletal track map");
@@ -142,6 +144,8 @@ namespace AnimeStudio
                 throw new InvalidDataException("Invalid Endfield ACL sample dimensions");
             if (tracks > 1_000_000 || frames > 10_000_000)
                 throw new InvalidDataException("Endfield ACL sample dimensions exceed the decode limit");
+            if (!float.IsFinite((frames - 1) / sampleRate))
+                throw new InvalidDataException("Endfield ACL sample times exceed the finite keyframe range");
             long valueCount = (long)tracks * frames * (expectedType == 12 ? 10 : 1);
             if (valueCount > 128 * 1024 * 1024 || data.Length > 512 * 1024 * 1024)
                 throw new InvalidDataException("Endfield ACL buffer exceeds the 512 MiB per-buffer decode limit");

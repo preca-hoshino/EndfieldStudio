@@ -10,6 +10,10 @@ internal static class EndfieldAclRegression
         "4gAAAIRAcRERrBGsCgAADAIAAAADAAAAAADwQT8GAAABAAAABQAAAAEAAAABAAAAAAAAAAAAAAAAAAAAAQAAAP////80AAAASAAAAFQAAABgAAAAaQAAADYAAAAzAAAAkAAAAAAAAKAAAAAgAAAAgAAAABAAAABAAAAAQAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAPMENT8AAAAAAAAAAAAAAAAAAABAAAAAAAAAAAASAAAAEQAAAAAAAAAAAAAAAAAAAAAAAAAAB/////8AAAAAAAAAAAAAAAAAAAAAAAAAAA==";
     private const string SyntheticRoot =
         "cgAAAJslIyERrBGsCgAAAAcAAAADAAAAAADwQQAAAAARAAAAFAAAABwAAAA0AAAAPAAAABEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAEAAAEAAP//gAAAAAAAAAAAAAAAAAAAA";
+    // Same original scalar motion compressed with two frames at 15 Hz instead
+    // of the skeletal fixture's three frames at 30 Hz; both end at 2/30 seconds.
+    private const string IndependentSyntheticRoot =
+        "bAAAAMWalocRrBGsCgAAAAcAAAACAAAAAABwQQAAAAABAAAAFAAAABwAAAA0AAAAPAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAgD9AAAAAAAAAAAAAAAAAAAAA";
 
     public static void Run()
     {
@@ -60,6 +64,22 @@ internal static class EndfieldAclRegression
                 "Constant binding indices must use exact constant values and clip endpoints");
             Check(rootMotion.Tracks == 7 && rootMotion.Frames == 3 && Math.Abs(rootMotion.Values[14] - 2) < 0.0001f,
                 "Auxiliary root motion must decode while the skeletal root displacement is emitted exactly once");
+            buffer.RootMotionBufferData = Convert.FromBase64String(IndependentSyntheticRoot);
+            var independentPositions = new List<(float Time, float X)>();
+            var independentRoot = EndfieldAclDecoder.Process(clip, (binding, time, values, offset) =>
+            {
+                if (binding.path == 10 && binding.attribute == 1)
+                    independentPositions.Add((time, values[offset]));
+            });
+            Check(independentRoot.Frames == 2 && independentRoot.SampleRate == 15 &&
+                Math.Abs(independentRoot.Values[7] - 1) < 0.0001f,
+                "Auxiliary root frames and rate must remain independent from skeletal sampling");
+            Check(independentPositions.Count == 3 && Math.Abs(independentPositions[1].Time - 1f / 30) < 0.000001f &&
+                Math.Abs(independentPositions[2].X - 2) < 0.0001f,
+                "Different auxiliary sampling must not resample, drop or double-apply skeletal root displacement");
+            byte[] corruptRoot = Convert.FromBase64String(IndependentSyntheticRoot);
+            corruptRoot[^1] ^= 1;
+            Reject(corruptRoot, "Independently sampled auxiliary root buffers must retain payload hash validation", 0);
             buffer.TransformBufferData = [];
             try
             {
@@ -80,12 +100,15 @@ internal static class EndfieldAclRegression
         byte[] oversized = (byte[])data.Clone();
         BinaryPrimitives.WriteUInt32LittleEndian(oversized.AsSpan(16), 1_000_001);
         Reject(oversized, "Oversized ACL dimensions must fail before allocating decoded samples");
-        Console.WriteLine("PASS: original synthetic ACL motion and root samples, MSB binding masks, constant/default channels, malformed header and payload rejection");
+        byte[] unboundedTimes = (byte[])data.Clone();
+        BinaryPrimitives.WriteSingleLittleEndian(unboundedTimes.AsSpan(24), float.Epsilon);
+        Reject(unboundedTimes, "ACL sample rates producing infinite keyframe times must fail before allocation");
+        Console.WriteLine("PASS: original synthetic ACL motion, independently sampled root buffers, MSB binding masks, constant/default channels, malformed header and payload rejection");
     }
 
-    private static void Reject(byte[] data, string message)
+    private static void Reject(byte[] data, string message, byte expectedType = 12)
     {
-        try { EndfieldAclDecoder.Decode(data, 12); }
+        try { EndfieldAclDecoder.Decode(data, expectedType); }
         catch (InvalidDataException) { return; }
         throw new InvalidOperationException(message);
     }
