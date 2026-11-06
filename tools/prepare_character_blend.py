@@ -218,7 +218,7 @@ def prepare(args):
     original_mesh_count = len(main_meshes)
     original_vertex_count = sum(len(obj.data.vertices) for obj in main_meshes)
     report = {"schema": 1, "source_fbx": str(source), "blend": str(output), "blender": bpy.app.version_string,
-              "errors": [], "warnings": [], "assumptions": [], "meshes": [], "animations": []}
+              "errors": [], "warnings": [], "assumptions": [], "meshes": [], "animations": [], "source_control_rigs": []}
     metadata_path = Path(args.renderers).resolve() if args.renderers else source.parent / "renderers.json"
     if args.renderers and not metadata_path.is_file():
         raise FileNotFoundError(f"Renderer metadata does not exist: {metadata_path}")
@@ -330,6 +330,27 @@ def prepare(args):
         bpy.ops.import_scene.fbx(filepath=str(path), use_anim=True)
         imported_actions = set(bpy.data.actions) - previous_actions
         imported_objects = set(bpy.data.objects) - previous_objects
+        if "source-controls" in {part.casefold() for part in path.parts}:
+            # This folder is the exporter's explicit supplemental-asset role.
+            # Virtual controls are source motion, not playable skeleton bones.
+            # Keep their actual imported rig and native actions together.
+            controls = collection(character, "Animation sources - virtual facial controls")
+            controls.hide_viewport = True
+            controls.hide_render = True
+            for obj in imported_objects:
+                obj["endfield_animation_role"] = "virtual_facial_source_controls"
+                obj["endfield_auxiliary_source_fbx"] = relative_path(path, output)
+                obj["endfield_auxiliary_source_hierarchy"] = "/".join(object_path(obj))
+                move_object(obj, controls)
+            for action in imported_actions:
+                action.use_fake_user = True
+                action["endfield_animation_role"] = "virtual_facial_source_controls"
+                action["endfield_source_fbx"] = relative_path(path, output)
+            report["source_control_rigs"].append({"source_fbx": str(path), "collection": controls.name,
+                "objects": sorted(obj.name for obj in imported_objects),
+                "armatures": [{"object": obj.name, "bones": len(obj.data.bones)} for obj in sorted(imported_objects, key=lambda obj: obj.name) if obj.type == "ARMATURE"],
+                "actions": sorted(action.name for action in imported_actions)})
+            continue
         remember_shape_targets(imported_actions, imported_objects, main_meshes, rows, shape_targets)
         # Resolve while every imported ancestor still exists. Cleanup order is
         # arbitrary, so resolving after removing parents could lose identity.
@@ -406,7 +427,9 @@ def prepare(args):
     report["external_images"] = image_rows
     report["preserved"] = {"main_objects": len(main_objects), "main_meshes": original_mesh_count,
                            "main_vertices": original_vertex_count, "main_armatures": sum(obj.type == "ARMATURE" for obj in main_objects),
-                           "actions": len(action_sources), "shape_key_meshes": sum(obj.data.shape_keys is not None for obj in main_meshes)}
+                           "actions": len(bpy.data.actions), "shape_key_meshes": sum(obj.data.shape_keys is not None for obj in main_meshes),
+                           "source_control_armatures": sum(len(item["armatures"]) for item in report["source_control_rigs"]),
+                           "source_control_actions": sum(len(item["actions"]) for item in report["source_control_rigs"])}
     report["visible"] = {"meshes": sum(row["default_visible"] for row in report["meshes"]),
                          "vertices": sum(row["vertices"] for row in report["meshes"] if row["default_visible"])}
     bpy.context.scene["endfield_source_fbx"] = relative_path(source, output)

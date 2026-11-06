@@ -145,3 +145,51 @@ with tempfile.TemporaryDirectory(prefix="endfield-blend-morph-") as directory:
     assert all(group.hide_viewport and group.hide_render for group in auxiliary[0].users_collection)
     assert not any(binding["target_type"] == "KEY" for action in unknown_report["animations"] for binding in action["bindings"])
     print("PASS: unknown source renderer retains hidden editable morph geometry and hierarchy despite shared channel names")
+
+    # Source-control values are authored dimensionless channels, not bones in
+    # the main character. Their editable rig must survive recursive imports
+    # without assigning its action to a same-named main object or morph mesh.
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    rig_data = bpy.data.armatures.new("SourceControlRig")
+    rig = bpy.data.objects.new("SourceControlRig", rig_data)
+    bpy.context.scene.collection.objects.link(rig)
+    bpy.context.view_layer.objects.active = rig
+    rig.select_set(True)
+    bpy.ops.object.mode_set(mode="EDIT")
+    bone = rig_data.edit_bones.new("VirtualControl")
+    bone.head, bone.tail = (0, 0, 0), (0, 0.1, 0)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    control = rig.pose.bones["VirtualControl"]
+    control.location = (0, 0, 0)
+    control.keyframe_insert(data_path="location", frame=1)
+    control.location = (0, 0.25, 0.5)
+    control.keyframe_insert(data_path="location", frame=10)
+    bpy.context.scene.frame_start, bpy.context.scene.frame_end = 1, 10
+    animation_directory = directory / "animations"
+    source_directory = animation_directory / "source-controls"
+    source_directory.mkdir(parents=True)
+    bpy.ops.export_scene.fbx(filepath=str(source_directory / "virtual.fbx"), object_types={"ARMATURE"},
+                             add_leaf_bones=False, bake_anim=True, bake_anim_use_all_actions=False,
+                             bake_anim_use_nla_strips=False)
+    source_report = prepare(Namespace(fbx=str(directory / "main.fbx"), out=str(directory / "source-controls.blend"),
+        renderers=None, animation_fbx=[str(directory / "clip.fbx")], animation_dir=[str(animation_directory)],
+        preview_animation=None, bind_pose=False, lod=0))
+    source_rigs = [obj for obj in bpy.context.scene.objects if obj.type == "ARMATURE" and
+                   obj.get("endfield_animation_role") == "virtual_facial_source_controls"]
+    assert source_report["success"] and len(source_report["source_control_rigs"]) == 1 and len(source_rigs) == 1, source_report
+    source_rig = source_rigs[0]
+    source_action = source_rig.animation_data.action
+    assert source_action and source_action.get("endfield_animation_role") == "virtual_facial_source_controls"
+    assert all(group.hide_viewport and group.hide_render for group in source_rig.users_collection)
+    assert source_action.name not in {row["action"] for row in source_report["animations"]}
+    for group in source_rig.users_collection:
+        group.hide_viewport = False
+    bpy.context.scene.frame_set(1)
+    first = source_rig.pose.bones["VirtualControl"].location.copy()
+    bpy.context.scene.frame_set(10)
+    assert (source_rig.pose.bones["VirtualControl"].location - first).length > 0.2
+    reopened_source = verify_prepared(Namespace(blend=str(directory / "source-controls.blend"), decode_images=False,
+        motion_actions=0, motion_frames=7, expect_motion=False, expect_deformation=False, expect_morph_motion=True))
+    assert reopened_source["success"] and reopened_source["inventory"]["main_armatures"] == 0, reopened_source
+    assert any(row["changed_bones"] > 0 for row in reopened_source["source_control_motion_sampling"]["results"]), reopened_source
+    print("PASS: source-control FBX retains its hidden editable rig and original action separately from main character targets after save/reopen")
