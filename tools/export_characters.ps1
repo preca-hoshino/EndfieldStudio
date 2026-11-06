@@ -132,7 +132,7 @@ try {
             RelatedAssetPath = 'jsspsi|/monster/animations/(?:inklong|inkfeng)/'
             RootName = '^chr_0036_jsspsi_postmodel$'
             ModelPath = '/actors/postmodels/characters/chr_0036_jsspsi_postmodel\.prefab$'
-            AnimationName = '^(?:a_actor_(?:jsspsi|girl)_|(?:dlgtl_|a_facialmorph_).*_chr_0036_jsspsi(?:_|$))'
+            AnimationName = '^(?:a_actor_(?:jsspsi_(?!battle_skill_ult_long02$)|girl_)|(?:dlgtl_|a_facialmorph_).*_chr_0036_jsspsi(?:_|$))'
             RelatedModelPath = '^(?!.*?/actors/postmodels/characters/chr_0036_jsspsi_postmodel\.prefab$).*(?:/actors/postmodels/|/prefabs/attachment/).*jsspsi.*\.prefab$'
         },
         @{
