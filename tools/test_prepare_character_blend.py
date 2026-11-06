@@ -124,3 +124,24 @@ with tempfile.TemporaryDirectory(prefix="endfield-blend-morph-") as directory:
                row["changed_channels"] > 0 and row["changed_vertices"] > 0
                for row in reopened["morph_sampling"]["results"]), reopened
     print("PASS: saved .blend preserves exact source morph bindings, mesh inventory, and evaluated shape deformation after reopening")
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    root = empty("Root")
+    source = mesh("UnknownFace", root)
+    source.data.shape_keys.key_blocks["Smile"].data[0].co.z = 0.2
+    animate(source)
+    bpy.context.scene.frame_start = 1
+    bpy.context.scene.frame_end = 10
+    bpy.ops.export_scene.fbx(filepath=str(directory / "unknown.fbx"), object_types={"EMPTY", "MESH"},
+                             use_mesh_modifiers=False, bake_anim=True, bake_anim_use_all_actions=False,
+                             bake_anim_use_nla_strips=False)
+    unknown_report = prepare(Namespace(fbx=str(directory / "main.fbx"), out=str(directory / "unknown.blend"),
+        renderers=None, animation_fbx=[str(directory / "unknown.fbx")], animation_dir=[],
+        preview_animation=None, bind_pose=False, lod=0))
+    auxiliary = [obj for obj in bpy.context.scene.objects if "endfield_auxiliary_source_fbx" in obj]
+    assert unknown_report["success"] and len(auxiliary) == 1, unknown_report
+    assert auxiliary[0].name == "UnknownFace" and auxiliary[0].data.shape_keys is not None
+    assert auxiliary[0]["endfield_auxiliary_source_hierarchy"] == "Root.001/UnknownFace"
+    assert all(group.hide_viewport and group.hide_render for group in auxiliary[0].users_collection)
+    assert not any(binding["target_type"] == "KEY" for action in unknown_report["animations"] for binding in action["bindings"])
+    print("PASS: unknown source renderer retains hidden editable morph geometry and hierarchy despite shared channel names")

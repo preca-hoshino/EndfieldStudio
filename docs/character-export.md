@@ -157,8 +157,9 @@ are also preserved in Blender Text blocks for shader reconstruction.
   --fbx '<model directory>/model.fbx' --out '<model directory>/character.blend' `
   --animation-fbx '<model directory>/animations/<selected motion>.fbx'
 
-& '<Blender>/blender.exe' --background '<model directory>/character.blend' `
+& '<Blender>/blender.exe' --background --factory-startup `
   --python-exit-code 2 --python tools/validate_prepared_blend.py -- `
+  --blend '<model directory>/character.blend' --decode-images `
   --out '<character directory>/prepared-verification.json'
 ```
 
