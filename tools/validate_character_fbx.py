@@ -15,6 +15,7 @@ from collections import Counter
 import json
 import math
 from pathlib import Path
+import re
 import sys
 import traceback
 
@@ -137,6 +138,47 @@ def runtime_geometry_proof(expected, renderers):
             row.get("mesh_resolved") is False for row in renderers)
 
 
+def motion_mesh_samples(curves, rig, meshes):
+    """Sample vertices actually influenced by the clip's animated bone paths."""
+    animated = set()
+    named = set()
+    for curve in curves:
+        match = re.match(r'^pose\.bones\[("(?:\\.|[^"\\])*")\]', curve.data_path)
+        if not match:
+            continue
+        name = json.loads(match.group(1))
+        named.add(name)
+        values = [value for _, value in curve_points(curve) if math.isfinite(value)]
+        if values and max(values) - min(values) > 1e-7:
+            animated.add(name)
+    animated = animated or named
+    # Child bones and rigid bone children inherit their ancestor's movement.
+    affected = set(animated)
+    for name in animated:
+        bone = rig.data.bones.get(name)
+        if bone is not None:
+            affected.update(child.name for child in bone.children_recursive)
+    candidates = []
+    for obj in meshes:
+        modified = any(modifier.type == "ARMATURE" and modifier.object == rig for modifier in obj.modifiers)
+        rigid = obj.parent == rig and obj.parent_type == "BONE"
+        if not modified and not rigid:
+            continue
+        groups = {group.index for group in obj.vertex_groups if group.name in affected}
+        eligible = [vertex.index for vertex in obj.data.vertices if
+                    (rigid and obj.parent_bone in affected) or
+                    any(weight.group in groups and weight.weight > 1e-7 for weight in vertex.groups)]
+        candidates.append((obj, eligible))
+    candidates.sort(key=lambda pair: (len(pair[1]), len(pair[0].data.vertices)), reverse=True)
+    selection = []
+    for obj, eligible in candidates[:3]:
+        available = eligible or list(range(len(obj.data.vertices)))
+        indexes = sorted(set(available[round(index * (len(available) - 1) / 31)]
+                             for index in range(32))) if available else []
+        selection.append((obj, indexes, len(eligible)))
+    return selection
+
+
 def sample_motion(action, armatures, sample_count, meshes):
     result = []
     for slot, curves in action_channels(action):
@@ -166,8 +208,7 @@ def sample_motion(action, armatures, sample_count, meshes):
             rig.animation_data_create()
             previous_action = rig.animation_data.action
             previous_slot = getattr(rig.animation_data, "action_slot", None)
-            skinned = sorted((obj for obj in meshes if any(modifier.type == "ARMATURE" and modifier.object == rig
-                              for modifier in obj.modifiers)), key=lambda obj: len(obj.data.vertices), reverse=True)[:3]
+            mesh_samples = motion_mesh_samples(curves, rig, meshes)
             try:
                 rig.animation_data.action = action
                 if slot is not None:
@@ -201,10 +242,8 @@ def sample_motion(action, armatures, sample_count, meshes):
                             if difference > 1e-5:
                                 changed.add(name)
                     vertices = {}
-                    for obj in skinned:
+                    for obj, indexes, _ in mesh_samples:
                         evaluated_mesh = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
-                        count = len(evaluated_mesh.data.vertices)
-                        indexes = sorted(set(round(index * (count - 1) / 31) for index in range(32))) if count else []
                         for index in indexes:
                             vertices[(obj.name, index)] = tuple(evaluated_mesh.matrix_world @ evaluated_mesh.data.vertices[index].co)
                     nonfinite_deformation |= any(not math.isfinite(value) for values in vertices.values() for value in values)
@@ -224,7 +263,9 @@ def sample_motion(action, armatures, sample_count, meshes):
                     "valid_curve_paths": valid_paths, "sampled_frames": samples,
                     "changed_bones": len(changed), "changed_bone_names": sorted(changed),
                     "maximum_matrix_delta": maximum_delta, "nonfinite_transforms": nonfinite,
-                    "deformation_meshes": [obj.name for obj in skinned],
+                    "deformation_meshes": [obj.name for obj, _, _ in mesh_samples],
+                    "deformation_sampling": "vertices weighted to animated bones or their descendants",
+                    "animated_influence_vertices": {obj.name: count for obj, _, count in mesh_samples},
                     "sampled_vertices": len(baseline_vertices or {}), "changed_vertices": len(changed_vertices),
                     "maximum_vertex_distance": maximum_vertex_distance,
                     "nonfinite_deformation": nonfinite_deformation,
