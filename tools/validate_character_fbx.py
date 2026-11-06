@@ -11,6 +11,7 @@ The JSON records what was checked, including the bounded motion sampling scope.
 """
 
 import argparse
+from collections import Counter
 import json
 import math
 from pathlib import Path
@@ -74,6 +75,66 @@ def readable_image(path):
     finally:
         if image is not None:
             bpy.data.images.remove(image)
+
+
+def verify_raw_triangle_cleanup(path, meshes, expected):
+    """Prove exact importer cleanup from the preserved binary FBX index arrays."""
+    from io_scene_fbx import parse_fbx
+
+    root, version = parse_fbx.parse(str(path))
+    objects = next(element for element in root.elems if element.id == b"Objects")
+    rows = []
+    for geometry in objects.elems:
+        if geometry.id != b"Geometry":
+            continue
+        indices = next((element.props[0] for element in geometry.elems if element.id == b"PolygonVertexIndex"), None)
+        if indices is None:
+            continue
+        name = geometry.props[1].split(b"\0", 1)[0].decode("utf-8", errors="strict")
+        polygons, face = [], []
+        for index in indices:
+            face.append(-index - 1 if index < 0 else index)
+            if index < 0:
+                polygons.append(face)
+                face = []
+        if face:
+            raise ValueError(f"Unterminated raw FBX polygon: {name}")
+        triangles_only = all(len(face) == 3 for face in polygons)
+        degenerate = sum(len(set(face)) < 3 for face in polygons)
+        valid = Counter(tuple(sorted(face)) for face in polygons if len(set(face)) >= 3)
+        duplicates = sum(count - 1 for count in valid.values())
+        matches = [obj for obj in meshes if obj.data.name == name or obj.name == name]
+        imported = matches[0] if len(matches) == 1 else None
+        if imported is not None:
+            imported.data.calc_loop_triangles()
+        row = {"geometry": name, "raw_polygons": len(polygons),
+               "raw_triangles": sum(max(0, len(face) - 2) for face in polygons),
+               "all_polygons_are_triangles": triangles_only,
+               "degenerate_triangles": degenerate, "duplicate_valid_triangle_vertex_sets": duplicates,
+               "expected_unique_valid_triangles": len(valid),
+               "imported_object": imported.name if imported is not None else None,
+               "imported_triangles": len(imported.data.loop_triangles) if imported is not None else None}
+        row["exact_cleanup_match"] = triangles_only and imported is not None and row["imported_triangles"] == len(valid)
+        rows.append(row)
+    raw_triangles = sum(row["raw_triangles"] for row in rows)
+    imported_triangles = sum(len(obj.data.loop_triangles) for obj in meshes)
+    removed = sum(row["degenerate_triangles"] + row["duplicate_valid_triangle_vertex_sets"] for row in rows)
+    proven = bool(rows) and len(rows) == len(meshes) and all(row["exact_cleanup_match"] for row in rows) and \
+        raw_triangles == expected and imported_triangles == raw_triangles - removed
+    return {"fbx_version": version, "raw_triangles": raw_triangles, "imported_triangles": imported_triangles,
+            "degenerate_triangles": sum(row["degenerate_triangles"] for row in rows),
+            "duplicate_valid_triangle_vertex_sets": sum(row["duplicate_valid_triangle_vertex_sets"] for row in rows),
+            "all_source_triangles_preserved_in_fbx": raw_triangles == expected,
+            "exact_importer_cleanup_proven": proven, "geometries": rows}
+
+
+def runtime_geometry_proof(expected, renderers):
+    """A runtime placeholder is explicit source metadata, never missing geometry."""
+    return expected.get("GeometrySource") == "runtime_populated" and expected.get("Meshes") == 0 and \
+        isinstance(renderers, list) and bool(renderers) and all(
+            isinstance(row, dict) and row.get("mesh_pointer_file_id") == 0 and
+            row.get("mesh_pointer_path_id") == 0 and row.get("mesh_pointer_is_null") is True and
+            row.get("mesh_resolved") is False for row in renderers)
 
 
 def sample_motion(action, armatures, sample_count, meshes):
@@ -312,6 +373,17 @@ def verify_file(path, args):
     bpy.ops.import_scene.fbx(filepath=str(path), use_anim=True)
     meshes = [obj for obj in bpy.context.scene.objects if obj.type == "MESH"]
     armatures = [obj for obj in bpy.context.scene.objects if obj.type == "ARMATURE"]
+    expected_path = path.parent / "model-report.json"
+    expected = json.loads(expected_path.read_text(encoding="utf-8-sig")) if path.name.lower() == "model.fbx" and expected_path.is_file() else {}
+    renderer_path = path.parent / "renderers.json"
+    renderers = json.loads(renderer_path.read_text(encoding="utf-8-sig")) if renderer_path.is_file() else []
+    runtime_placeholder = runtime_geometry_proof(expected, renderers)
+    if runtime_placeholder:
+        result["geometry_source"] = "runtime_populated"
+        result["geometry_scope"] = "Hierarchy and source material assets only; all source renderer mesh pointers are explicitly null. No source mesh geometry exists in this prefab."
+        result["runtime_geometry_source_proof"] = {"renderer_count": len(renderers), "all_mesh_pointers_explicitly_zero": True}
+        if meshes:
+            result["errors"].append("An explicitly meshless runtime placeholder unexpectedly imported mesh geometry")
     mesh_rows = []
     for obj in meshes:
         mesh = obj.data
@@ -440,7 +512,7 @@ def verify_file(path, args):
         result["errors"].append("Evaluated skinned vertices contain nonfinite coordinates")
     if any(row["nonfinite_values"] or row["nonfinite_vertices"] for row in result["morph_sampling"]["results"]):
         result["errors"].append("Evaluated shape keys or morph vertices contain nonfinite coordinates")
-    if not meshes and not armatures and not any(action["keyframes"] for action in summaries):
+    if not meshes and not armatures and not any(action["keyframes"] for action in summaries) and not runtime_placeholder:
         result["errors"].append("Imported FBX contains no mesh, armature or animation keyframes")
     if args.expect_skinned and (not armatures or not result["totals"]["weighted_vertices"]):
         result["errors"].append("Expected a weighted mesh linked to an armature")
@@ -454,15 +526,25 @@ def verify_file(path, args):
                                                              for row in result["morph_sampling"]["results"]):
         result["errors"].append("Expected shape-key values and evaluated morph mesh vertices to change with imported animation")
 
-    expected_path = path.parent / "model-report.json"
-    if path.name.lower() == "model.fbx" and expected_path.is_file():
-        expected = json.loads(expected_path.read_text(encoding="utf-8-sig"))
+    if expected:
         comparisons = {}
         for exported, imported in [("Meshes", "meshes"), ("Vertices", "vertices"), ("Triangles", "triangles"), ("SkinnedMeshes", "skinned_meshes")]:
             if exported in expected:
                 comparisons[exported] = {"exported": expected[exported], "imported": result["totals"][imported], "equal": expected[exported] == result["totals"][imported]}
                 if not comparisons[exported]["equal"]:
-                    result["errors"].append(f"FBX import {exported} count differs from export report")
+                    explained = False
+                    if exported == "Triangles":
+                        try:
+                            proof = verify_raw_triangle_cleanup(path, meshes, expected[exported])
+                            result["raw_fbx_triangle_comparison"] = proof
+                            explained = proof["exact_importer_cleanup_proven"]
+                        except Exception as exception:
+                            result["raw_fbx_triangle_comparison"] = {"exact_importer_cleanup_proven": False, "error": str(exception)}
+                        comparisons[exported]["exact_importer_cleanup_proven"] = explained
+                        if explained:
+                            result["warnings"].append(f"Blender removed {proof['degenerate_triangles']} degenerate and {proof['duplicate_valid_triangle_vertex_sets']} duplicate triangles; the binary FBX preserves all {proof['raw_triangles']} source triangles. Exact per-geometry index counts explain the difference.")
+                    if not explained:
+                        result["errors"].append(f"FBX import {exported} count differs from export report")
         result["export_report_comparison"] = comparisons
     if args.blend:
         destination = Path(args.blend).resolve()
