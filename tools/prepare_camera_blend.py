@@ -236,6 +236,11 @@ def export_camera_fbx(mapping, path):
         scene.frame_start, scene.frame_end = previous_range
 
 
+def camera_fbx_path(source, output, source_root=None):
+    relative = source.resolve().relative_to(source_root.resolve()) if source_root else Path(source.name)
+    return (output / relative).with_suffix(".fbx")
+
+
 def verify_camera_fbx(mapping, path, sample_count=7):
     document = json.loads(bpy.data.texts[mapping["source_json_text"]].as_string())
     existing = set(bpy.data.objects)
@@ -341,7 +346,7 @@ def main():
         for mapping in stored["mappings"]:
             try:
                 source_path = Path(bpy.data.collections[mapping["collection"]]["endfield_camera_source_file"])
-                fbx_path = args.fbx_dir / (source_path.stem + ".fbx")
+                fbx_path = camera_fbx_path(source_path, args.fbx_dir, args.camera_dir)
                 if any(Path(result["file"]).resolve() == fbx_path.resolve() for result in fbx_results):
                     raise ValueError(f"Camera FBX name collision: {fbx_path}")
                 export_camera_fbx(mapping, fbx_path)

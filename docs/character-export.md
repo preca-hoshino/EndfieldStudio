@@ -127,6 +127,9 @@ clip and reimports it to verify world position, optical rotation and vertical
 FOV at matching source sample times (1 mm, quaternion dot error 1e-5 and
 0.001 degree tolerances). Camera motion is local source motion, not a complete
 reconstruction of the game's camera director.
+When scanning a directory, camera FBX output preserves its relative subfolders
+so equal clip names exported for multiple related model roots do not overwrite
+one another.
 
 Split-animation reports list every `UnresolvedTransformBindings` source hash,
 attribute and available path separately; missing paths no longer collapse into

@@ -13,7 +13,7 @@ import bpy
 from mathutils import Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from prepare_camera_blend import checked_document, import_camera_document, verify_camera_mapping, export_camera_fbx, verify_camera_fbx
+from prepare_camera_blend import checked_document, import_camera_document, verify_camera_mapping, export_camera_fbx, verify_camera_fbx, camera_fbx_path
 
 
 def fixture(name, rate):
@@ -59,6 +59,10 @@ def main():
     metadata = bpy.data.texts.new("camera-regression.json")
     metadata.from_string(json.dumps(mappings))
     with tempfile.TemporaryDirectory(prefix="endfield-camera-") as folder:
+        source_root = Path(folder) / "sources"
+        first = camera_fbx_path(source_root / "rig-a" / "motion.camera.json", Path(folder) / "fbx", source_root)
+        second = camera_fbx_path(source_root / "rig-b" / "motion.camera.json", Path(folder) / "fbx", source_root)
+        assert first != second and first.relative_to(Path(folder) / "fbx") == Path("rig-a") / "motion.camera.fbx", "Equal camera basenames on different model roots must retain their relative source identity"
         output = Path(folder) / "original-cameras.blend"
         bpy.ops.wm.save_as_mainfile(filepath=str(output))
         bpy.ops.wm.open_mainfile(filepath=str(output))
