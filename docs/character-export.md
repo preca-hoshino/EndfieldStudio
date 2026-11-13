@@ -99,6 +99,35 @@ next clip. Clips with morph curves also include the geometry needed by those
 curves. Import the complete model first, then apply a motion to the same rig.
 Without this option, the main FBX contains its matching animation takes.
 
+FBX coordinates are Unity meters (`UnitScaleFactor=100`, centimeters per source
+unit). For older exports, `tools/set_fbx_units.py` patches only the two unit
+metadata doubles without changing geometry, skinning or animation. Normalize
+both models and their motions together, not just one side of an import.
+
+Clips containing typed Camera bindings also produce
+`animations/cameras/*.camera.json`. Each animation report links its
+`CameraAnimationFile` and decoded scalar sample count separately from bone
+keyframes. These sidecars preserve local position, quaternion XYZW, vertical
+field of view in degrees, unknown typed properties, and the original standard
+streamed cubic/dense/constant storage. No runtime anchors or parent transforms
+are invented. Create a directly editable camera scene using Blender:
+
+```powershell
+& '<Blender>\blender.exe' --background --factory-startup --python-exit-code 2 `
+  --python tools\prepare_camera_blend.py -- `
+  --camera-dir '<model directory>\animations\cameras' `
+  --out '<character directory>\cameras.blend' `
+  --report '<character directory>\camera-verification.json' `
+  --fbx-dir '<character directory>\CameraFBX' --expect-motion
+```
+
+The tool saves and reopens the camera scene before verifying sampled transforms
+and animated vertical FOV. With `--fbx-dir`, it also exports one camera FBX per
+clip and reimports it to verify world position, optical rotation and vertical
+FOV at matching source sample times (1 mm, quaternion dot error 1e-5 and
+0.001 degree tolerances). Camera motion is local source motion, not a complete
+reconstruction of the game's camera director.
+
 The command writes `load-report.json` before model conversion. Required model
 objects that failed to parse make the run fail. It distinguishes unavailable
 geometry/material/bone references from game components such as colliders and
@@ -144,6 +173,13 @@ bone translation, rotation and scale deltas to the target bind pose. Per-clip
 `SkeletalMorphBake` reports retain mapped controls, sampling and active unknown
 controls. An active unsupported control is an export error; a zero-valued unknown
 control is reported without inventing a bone mapping.
+
+Nonzero control Y/Z channels are reported in `NonWeightControlChannels` and
+preserved with their XYZ samples on an independent editable
+`animations/source-controls/*.fbx` rig, referenced by `SourceControlFile`.
+Only the authored X weight drives configured facial bones; Y/Z are not assigned
+an unproven facial meaning. The Blender preparation tool keeps that supplemental
+rig and its actions separate from the main character skeleton.
 
 ## Verification
 

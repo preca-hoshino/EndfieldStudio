@@ -160,13 +160,19 @@ public static class CharacterModelExporter
             entry.Textures = converted.TextureList.Count;
             entry.UnresolvedBoneBindings = converted.MeshList.Sum(mesh => mesh.BoneList?.Count(bone => bone.Path == null) ?? 0);
             if (!includeAnimations) converted.AnimationList.Clear();
+            var cameraNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (!splitAnimations)
                 foreach (var animation in converted.AnimationList)
                 {
                     var animationReport = DescribeAnimation(animation, converted);
                     var sourceClip = rootClips.FirstOrDefault(clip => clip.m_Name == animation.Name);
-                    if (sourceClip != null) AttachSourceBindingMetadata(sourceClip, animationReport);
                     entry.Animations.Add(animationReport);
+                    if (sourceClip != null)
+                    {
+                        AttachSourceBindingMetadata(sourceClip, animationReport);
+                        ExportCameraAnimation(sourceClip, animationReport, Path.Combine(rootDirectory, "animations"),
+                            outputDirectory, UniqueName(SafeName(animation.Name), cameraNames));
+                    }
                 }
             if (entry.UnresolvedBoneBindings > 0)
                 entry.Errors.Add($"{entry.UnresolvedBoneBindings} skin bind poses have no resolved skeleton bone.");
@@ -210,7 +216,7 @@ public static class CharacterModelExporter
                 WriteJson(configurationPath, converted.SkeletalMorphConfiguration);
                 entry.SkeletalMorphMetadataFile = Path.GetRelativePath(outputDirectory, configurationPath).Replace('\\', '/');
             }
-            if (rootClips.Length > 0 && entry.Animations.All(animation => animation.Keyframes == 0))
+            if (rootClips.Length > 0 && entry.Animations.All(animation => animation.Keyframes == 0 && animation.CameraAnimationFile == null))
                 entry.Errors.Add("Loaded AnimationClips produced no keyframes targeting this hierarchy. Animation extraction is incomplete.");
             WriteJson(Path.Combine(rootDirectory, "model-report.json"), entry);
         }
@@ -284,6 +290,7 @@ public static class CharacterModelExporter
             AttachSourceBindingMetadata(clip, animationReport);
             entry.Animations.Add(animationReport);
             var animationStem = UniqueName(SafeName(animation.Name), usedNames);
+            ExportCameraAnimation(clip, animationReport, animationDirectory, outputDirectory, animationStem);
             if (model.LastSkeletalMorphSourceControls != null)
             {
                 var sourceControlsDirectory = Path.Combine(animationDirectory, "source-controls");
@@ -318,6 +325,17 @@ public static class CharacterModelExporter
             if (animationReport != null) animationReport.SkeletalMorphBake = model.LastSkeletalMorphBake;
             model.AnimationList.Clear();
         }
+    }
+
+    internal static void ExportCameraAnimation(AnimationClip clip, CharacterAnimationExportEntry report,
+        string animationDirectory, string outputDirectory, string stem)
+    {
+        if (clip.m_ClipBindingConstant?.genericBindings.Any(binding => binding.typeID == ClassIDType.Camera) != true) return;
+        string cameraPath = Path.Combine(animationDirectory, "cameras", stem + ".camera.json");
+        var camera = EndfieldCameraAnimationExporter.Export(clip, cameraPath);
+        report.CameraAnimationFile = Path.GetRelativePath(outputDirectory, cameraPath).Replace('\\', '/');
+        report.CameraSampleCount = camera.Bindings.Sum(binding => (long)binding.Samples.Count * binding.Components);
+        report.Duration = Math.Max(report.Duration, camera.Duration);
     }
 
     private static void AttachSourceBindingMetadata(AnimationClip clip, CharacterAnimationExportEntry report)
@@ -757,6 +775,8 @@ public sealed class CharacterAnimationExportEntry
     public string Name { get; set; } = "";
     public string? File { get; set; }
     public string? SourceControlFile { get; set; }
+    public string? CameraAnimationFile { get; set; }
+    public long CameraSampleCount { get; set; }
     public bool IncludesMorphMeshes { get; set; }
     public string? SerializedFile { get; set; }
     public long PathId { get; set; }
