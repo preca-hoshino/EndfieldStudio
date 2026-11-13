@@ -171,7 +171,7 @@ public static class CharacterModelExporter
                     if (sourceClip != null)
                     {
                         AttachSourceBindingMetadata(sourceClip, animationReport);
-                        if (converted.LastSkeletalMorphBake == null)
+                        if (animationReport.UnresolvedTracks > 0)
                             animationReport.UnresolvedTransformBindings = converted.GetUnresolvedAnimationBindings(sourceClip).ToList();
                         ExportCameraAnimation(sourceClip, animationReport, Path.Combine(rootDirectory, "animations"),
                             outputDirectory, UniqueName(SafeName(animation.Name), cameraNames));
@@ -292,7 +292,7 @@ public static class CharacterModelExporter
             var unresolved = new UnresolvedTransformModel(model, animation);
             animationReport = DescribeAnimation(animation, model);
             AttachSourceBindingMetadata(clip, animationReport);
-            if (model.LastSkeletalMorphBake == null)
+            if (animationReport.UnresolvedTracks > 0)
                 animationReport.UnresolvedTransformBindings = model.GetUnresolvedAnimationBindings(clip).ToList();
             entry.Animations.Add(animationReport);
             var animationStem = UniqueName(SafeName(animation.Name), usedNames);

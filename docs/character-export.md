@@ -131,7 +131,8 @@ When scanning a directory, camera FBX output preserves its relative subfolders
 so equal clip names exported for multiple related model roots do not overwrite
 one another.
 
-Split-animation reports list every `UnresolvedTransformBindings` source hash,
+For clips with unmatched tracks, animation reports list every
+`UnresolvedTransformBindings` source hash,
 attribute and available path separately; missing paths no longer collapse into
 one null track. Non-camera missing transforms are additionally preserved in
 `animations/unresolved-transforms/*.fbx` (`UnresolvedTransformFile`). This is a
