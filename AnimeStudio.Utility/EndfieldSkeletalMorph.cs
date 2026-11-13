@@ -16,6 +16,8 @@ namespace AnimeStudio
         public string AvatarName { get; private set; }
         /// <summary>Complete decoded authoring fields, including shader defaults and managed reference payloads.</summary>
         public IDictionary SourceData { get; private set; }
+        [Newtonsoft.Json.JsonIgnore, System.Text.Json.Serialization.JsonIgnore]
+        public IImported LastSourceControlModel { get; private set; }
         public List<EndfieldSkeletalMorphBone> BasePose { get; } = new();
         public List<EndfieldSkeletalMorphControl> Controls { get; } = new();
         private readonly Dictionary<uint, EndfieldSkeletalMorphControl> byPath = new();
@@ -145,12 +147,13 @@ namespace AnimeStudio
         public bool TryBake(AnimationClip clip, ImportedKeyframedAnimation animation, out EndfieldSkeletalMorphBakeReport report)
         {
             report = null;
+            LastSourceControlModel = null;
             var bindings = clip.m_ClipBindingConstant?.genericBindings;
             if (bindings == null || bindings.Count == 0 || !bindings.Any(binding => byPath.ContainsKey(binding.path))) return false;
             if (bindings.Any(binding => binding.typeID != ClassIDType.Transform || binding.attribute != 1) || EndfieldAclDecoder.HasData(clip))
                 throw new NotSupportedException("Mixed or ACL-compressed virtual skeletal morph bindings require a dedicated source evaluator");
             if (bonePaths.Count != BasePose.Count) throw new InvalidOperationException("Skeletal morph configuration must be bound before baking");
-            var source = new ScalarSource(clip, checked(bindings.Count * 3));
+            var source = new UnityAnimationScalarSampler(clip, checked(bindings.Count * 3));
             float rate = clip.m_SampleRate;
             float duration = clip.m_MuscleClip.m_StopTime;
             if (!float.IsFinite(rate) || rate <= 0 || !float.IsFinite(duration) || duration < 0)
@@ -169,6 +172,7 @@ namespace AnimeStudio
             };
             var active = new HashSet<uint>();
             var unknown = new Dictionary<uint, float>();
+            var nonWeight = new Dictionary<uint, EndfieldNonWeightSkeletalMorphControl>();
             var tracks = animation == null ? null : BasePose.ToDictionary(bone => bone.Id, bone => animation.FindTrack(bonePaths[bone.Id]));
             for (int frame = 0; frame < frames; frame++)
             {
@@ -184,7 +188,15 @@ namespace AnimeStudio
                     if (!float.IsFinite(weight) || !float.IsFinite(y) || !float.IsFinite(z))
                         throw new InvalidDataException("Skeletal morph control has a non-finite value");
                     if (Math.Abs(y) > 1e-6f || Math.Abs(z) > 1e-6f)
-                        throw new NotSupportedException($"Skeletal morph control {item.binding.path} uses nonzero Y/Z channels");
+                    {
+                        if (!nonWeight.TryGetValue(item.binding.path, out var channels))
+                        {
+                            channels = new() { PathHash = item.binding.path, Path = item.control?.Path };
+                            nonWeight.Add(item.binding.path, channels);
+                        }
+                        channels.MaximumAbsoluteY = Math.Max(channels.MaximumAbsoluteY, Math.Abs(y));
+                        channels.MaximumAbsoluteZ = Math.Max(channels.MaximumAbsoluteZ, Math.Abs(z));
+                    }
                     if (Math.Abs(weight) <= 1e-7f) continue;
                     if (item.control == null)
                     {
@@ -216,59 +228,26 @@ namespace AnimeStudio
             report.ActiveMappedControls = active.Select(hash => byPath[hash].Path).OrderBy(path => path, StringComparer.Ordinal).ToList();
             report.ActiveUnmappedControls = unknown.OrderBy(pair => pair.Key).Select(pair =>
                 new EndfieldUnmappedSkeletalMorphControl { PathHash = pair.Key, MaximumAbsoluteWeight = pair.Value }).ToList();
+            report.NonWeightControlChannels = nonWeight.Values.OrderBy(control => control.PathHash).ToList();
+            if (nonWeight.Count > 0)
+            {
+                var controls = new EndfieldSkeletalMorphSourceControlModel(clip.m_Name, rate);
+                foreach (var entry in mapped.Where(item => nonWeight.ContainsKey(item.binding.path)))
+                {
+                    string path = entry.control?.Path ?? "unknown/unknown_" + entry.binding.path;
+                    var track = controls.AddControl(path);
+                    for (int frame = 0; frame < frames; frame++)
+                    {
+                        float time = Math.Min(duration, frame / rate);
+                        track.Translations.Add(new(time, new Vector3(-source.Value(entry.index * 3, time),
+                            source.Value(entry.index * 3 + 1, time), source.Value(entry.index * 3 + 2, time))));
+                    }
+                }
+                LastSourceControlModel = controls;
+            }
             if (unknown.Count > 0)
                 throw new NotSupportedException("Active skeletal morph controls have no avatar mapping: " + string.Join(", ", unknown.Keys));
             return true;
-        }
-
-        private sealed class ScalarSource
-        {
-            private readonly Clip clip;
-            private readonly Dictionary<int, List<(float time, float[] coefficients)>> streamed = new();
-            private readonly int streamedCount, denseCount;
-            public ScalarSource(AnimationClip animation, int scalarCount)
-            {
-                clip = animation.m_MuscleClip.m_Clip;
-                if (clip.m_ACLClip.IsSet) throw new NotSupportedException("Virtual skeletal morph ACL source is unsupported");
-                streamedCount = checked((int)clip.m_StreamedClip.curveCount);
-                denseCount = checked((int)clip.m_DenseClip.m_CurveCount);
-                if (streamedCount + denseCount + (clip.m_ConstantClip?.data.Length ?? 0) != scalarCount)
-                    throw new InvalidDataException("Virtual skeletal morph binding/scalar count mismatch");
-                foreach (var frame in clip.m_StreamedClip.ReadData())
-                {
-                    if (!float.IsFinite(frame.time) || frame.time < 0) continue;
-                    foreach (var key in frame.keyList)
-                    {
-                        if (key.index < 0 || key.index >= streamedCount) throw new InvalidDataException("Virtual skeletal morph stream index is outside its scalar range");
-                        if (!streamed.TryGetValue(key.index, out var keys)) streamed.Add(key.index, keys = new());
-                        keys.Add((frame.time, key.coeff));
-                    }
-                }
-                foreach (var keys in streamed.Values) keys.Sort((left, right) => left.time.CompareTo(right.time));
-            }
-            public float Value(int index, float time)
-            {
-                if (index < streamedCount)
-                {
-                    if (!streamed.TryGetValue(index, out var keys) || keys.Count == 0) throw new InvalidDataException("Virtual skeletal morph stream has no finite keys");
-                    int low = 0, high = keys.Count - 1;
-                    while (low < high) { int middle = (low + high + 1) / 2; if (keys[middle].time <= time) low = middle; else high = middle - 1; }
-                    var key = keys[low];
-                    if (time < key.time) return key.coefficients[3];
-                    float dt = time - key.time;
-                    return ((key.coefficients[0] * dt + key.coefficients[1]) * dt + key.coefficients[2]) * dt + key.coefficients[3];
-                }
-                index -= streamedCount;
-                if (index < denseCount)
-                {
-                    var dense = clip.m_DenseClip;
-                    float sample = Math.Clamp((time - dense.m_BeginTime) * dense.m_SampleRate, 0, dense.m_FrameCount - 1);
-                    int first = (int)sample, second = Math.Min(first + 1, dense.m_FrameCount - 1);
-                    float a = dense.m_SampleArray[first * denseCount + index], b = dense.m_SampleArray[second * denseCount + index];
-                    return a + (b - a) * (sample - first);
-                }
-                return clip.m_ConstantClip.data[index - denseCount];
-            }
         }
 
         private static EndfieldSkeletalMorphBone ReadBone(IDictionary value) => new()
@@ -331,6 +310,9 @@ namespace AnimeStudio
         public List<string> ShaderOnlyConfigurationControls { get; set; } = new();
         public List<string> ActiveMappedControls { get; set; } = new();
         public List<EndfieldUnmappedSkeletalMorphControl> ActiveUnmappedControls { get; set; } = new();
+        public List<EndfieldNonWeightSkeletalMorphControl> NonWeightControlChannels { get; set; } = new();
+        public string SourceControlUnits { get; } = "dimensionless_authored_control_values";
+        public string SourceControlExportCoordinates { get; } = "right_handed_x_equals_negative_source_x_y_and_z_unchanged";
     }
     public sealed class EndfieldUnmappedSkeletalMorphControl
     {
@@ -343,6 +325,45 @@ namespace AnimeStudio
         public float PositionDifference { get; set; }
         public float RotationDotDifference { get; set; }
         public float ScaleDifference { get; set; }
+    }
+    public sealed class EndfieldNonWeightSkeletalMorphControl
+    {
+        public uint PathHash { get; set; }
+        public string Path { get; set; }
+        public float MaximumAbsoluteY { get; set; }
+        public float MaximumAbsoluteZ { get; set; }
+        public string Handling { get; } = "preserved_xyz_on_supplemental_virtual_control_rig_bone_weights_use_x";
+    }
+
+    public sealed class EndfieldSkeletalMorphSourceControlModel : IImported
+    {
+        public ImportedFrame RootFrame { get; } = new() { Name = "FacialSourceControls", LocalRotation = Quaternion.Zero, LocalScale = Vector3.One };
+        public List<ImportedMesh> MeshList => null;
+        public List<ImportedMaterial> MaterialList { get; } = new();
+        public List<ImportedTexture> TextureList { get; } = new();
+        public List<ImportedKeyframedAnimation> AnimationList { get; }
+        public List<ImportedMorph> MorphList { get; } = new();
+
+        public EndfieldSkeletalMorphSourceControlModel(string name, float sampleRate)
+        {
+            AnimationList = new() { new() { Name = name + "_source_controls", SampleRate = sampleRate, TrackList = new() } };
+        }
+
+        public ImportedAnimationKeyframedTrack AddControl(string sourcePath)
+        {
+            var frame = RootFrame;
+            foreach (string name in sourcePath.Split('/'))
+            {
+                var child = frame.FindChild(name, false);
+                if (child == null)
+                {
+                    child = new ImportedFrame { Name = name, LocalRotation = Quaternion.Zero, LocalScale = Vector3.One };
+                    frame.AddChild(child);
+                }
+                frame = child;
+            }
+            return AnimationList[0].FindTrack(frame.Path);
+        }
     }
 }
 

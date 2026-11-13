@@ -78,7 +78,14 @@ internal static class SkeletalMorphRegression
             "A nonzero unknown control must be rejected instead of silently disappearing");
         clip.m_MuscleClip.m_Clip.m_ConstantClip.data[0] = 0;
         clip.m_MuscleClip.m_Clip.m_ConstantClip.data[1] = 0.1f;
-        Throws(() => config.InspectSource(clip, out _), "Nonzero unsupported Y/Z virtual controls must be rejected");
+        config.InspectSource(clip, out var nonWeightReport);
+        var preserved = config.LastSourceControlModel;
+        Check(nonWeightReport.NonWeightControlChannels.Single().MaximumAbsoluteY == 0.1f && preserved != null &&
+            preserved.AnimationList[0].TrackList.Single().Translations.All(key => Math.Abs(key.value.Y - 0.1f) < 0.0001f),
+            "Non-weight Y/Z channels must be reported and preserved on a separate editable source-control rig");
+        Check(!Newtonsoft.Json.JsonConvert.SerializeObject(config).Contains("LastSourceControlModel", StringComparison.Ordinal) &&
+            !System.Text.Json.JsonSerializer.Serialize(config).Contains("LastSourceControlModel", StringComparison.Ordinal),
+            "Source control hierarchy must stay outside configuration JSON so parent links cannot introduce reference cycles");
         root.AddChild(new ImportedFrame { Name = "Jaw" });
         Throws(() => config.Bind(root), "Repeated target bone names must not select an arbitrary hierarchy");
         Console.WriteLine("PASS: skeletal face config references, exact category hashes, cubic weight sampling, additive bone TRS, zero/active unknown controls, ambiguous bone rejection");

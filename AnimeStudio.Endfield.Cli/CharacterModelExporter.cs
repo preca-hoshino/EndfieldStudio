@@ -283,8 +283,17 @@ public static class CharacterModelExporter
             animationReport = DescribeAnimation(animation, model);
             AttachSourceBindingMetadata(clip, animationReport);
             entry.Animations.Add(animationReport);
+            var animationStem = UniqueName(SafeName(animation.Name), usedNames);
+            if (model.LastSkeletalMorphSourceControls != null)
+            {
+                var sourceControlsDirectory = Path.Combine(animationDirectory, "source-controls");
+                Directory.CreateDirectory(sourceControlsDirectory);
+                var sourceControlsPath = Path.Combine(sourceControlsDirectory, animationStem + ".fbx");
+                ExportFbx(sourceControlsPath, model.LastSkeletalMorphSourceControls, false, true);
+                animationReport.SourceControlFile = Path.GetRelativePath(outputDirectory, sourceControlsPath).Replace('\\', '/');
+            }
             if (animationReport.Keyframes == 0) return;
-            var animationPath = Path.Combine(animationDirectory, UniqueName(SafeName(animation.Name), usedNames) + ".fbx");
+            var animationPath = Path.Combine(animationDirectory, animationStem + ".fbx");
             var animationModel = new AnimationOnlyModel(model, animation);
             animationReport.IncludesMorphMeshes = animationModel.MeshList != null;
             ExportFbx(animationPath, animationModel, animationModel.MeshList != null, true);
@@ -628,7 +637,9 @@ public static class CharacterModelExporter
                 {
                     eulerFilter = true, filterPrecision = 0.25f, exportAllNodes = true,
                     exportSkins = skins, exportAnimations = true, exportBlendShape = true,
-                    castToBone = castToBone, boneSize = 10, scaleFactor = 1, fbxVersion = 3, fbxFormat = 0,
+                    // FBX system units are centimeters per source unit. Unity
+                    // coordinates use meters, so a source unit is 100 cm.
+                    castToBone = castToBone, boneSize = 10, scaleFactor = 100, fbxVersion = 3, fbxFormat = 0,
                 });
             }
             finally { Environment.CurrentDirectory = originalDirectory; }
@@ -745,6 +756,7 @@ public sealed class CharacterAnimationExportEntry
 {
     public string Name { get; set; } = "";
     public string? File { get; set; }
+    public string? SourceControlFile { get; set; }
     public bool IncludesMorphMeshes { get; set; }
     public string? SerializedFile { get; set; }
     public long PathId { get; set; }

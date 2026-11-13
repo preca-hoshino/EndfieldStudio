@@ -57,6 +57,7 @@ CharacterModelScopeRegression.Run();
 SkippedObjectTypesRegression.Run();
 ManagedReferenceRegression.Run();
 SkeletalMorphRegression.Run();
+UnityAnimationScalarSamplerRegression.Run();
 
 // Optional bounded read-only validation against installed real bank packages.
 if (args.Length == 2 && args[0] == "--vfs")

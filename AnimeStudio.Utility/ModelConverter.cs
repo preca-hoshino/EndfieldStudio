@@ -27,6 +27,7 @@ namespace AnimeStudio
         private bool skeletalMorphResolved;
         public EndfieldSkeletalMorphConfig SkeletalMorphConfiguration { get; private set; }
         public EndfieldSkeletalMorphBakeReport LastSkeletalMorphBake { get; private set; }
+        public IImported LastSkeletalMorphSourceControls { get; private set; }
 
         public void ConfigureSkeletalMorph(EndfieldSkeletalMorphConfig configuration)
         {
@@ -833,6 +834,7 @@ namespace AnimeStudio
             foreach (var animationClip in animationClipHashSet)
             {
                 LastSkeletalMorphBake = null;
+                LastSkeletalMorphSourceControls = null;
                 var iAnim = new ImportedKeyframedAnimation();
                 var name = animationClip.m_Name;
                 if (AnimationList.Exists(x => x.Name == name))
@@ -858,7 +860,11 @@ namespace AnimeStudio
                     {
                         if (SkeletalMorphConfiguration.TryBake(animationClip, iAnim, out facialReport)) continue;
                     }
-                    finally { LastSkeletalMorphBake = facialReport; }
+                    finally
+                    {
+                        LastSkeletalMorphBake = facialReport;
+                        LastSkeletalMorphSourceControls = SkeletalMorphConfiguration.LastSourceControlModel;
+                    }
                 }
                 if (EndfieldAclDecoder.HasData(animationClip))
                 {
