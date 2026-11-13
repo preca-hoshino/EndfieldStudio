@@ -66,8 +66,9 @@ def verify(args):
     prepared = preparation_report()
     meshes = [obj for obj in bpy.context.scene.objects if obj.type == "MESH" and "endfield_display_group" in obj]
     visible = [obj for obj in meshes if obj.visible_get()]
-    rigs = [obj for obj in bpy.context.scene.objects if obj.type == "ARMATURE" and obj.get("endfield_animation_role") != "virtual_facial_source_controls"]
-    auxiliary_rigs = [obj for obj in bpy.context.scene.objects if obj.type == "ARMATURE" and obj.get("endfield_animation_role") == "virtual_facial_source_controls"]
+    source_roles = {"virtual_facial_source_controls", "unresolved_source_transforms"}
+    rigs = [obj for obj in bpy.context.scene.objects if obj.type == "ARMATURE" and obj.get("endfield_animation_role") not in source_roles]
+    auxiliary_rigs = [obj for obj in bpy.context.scene.objects if obj.type == "ARMATURE" and obj.get("endfield_animation_role") in source_roles]
     actions = sorted(bpy.data.actions, key=lambda action: action.name)
     report = {"schema": 1, "blend": str(path), "blender": bpy.app.version_string,
               "errors": [], "warnings": [], "source_fbx": bpy.context.scene.get("endfield_source_fbx")}
@@ -76,7 +77,7 @@ def verify(args):
                            "shape_key_meshes": sum(obj.data.shape_keys is not None for obj in meshes)}
     if "source_control_armatures" in prepared["preserved"]:
         report["inventory"]["source_control_armatures"] = len(auxiliary_rigs)
-        report["inventory"]["source_control_actions"] = sum(action.get("endfield_animation_role") == "virtual_facial_source_controls" for action in actions)
+        report["inventory"]["source_control_actions"] = sum(action.get("endfield_animation_role") in source_roles for action in actions)
     report["inventory_comparison"] = {}
     for key, actual in report["inventory"].items():
         expected = prepared["preserved"].get(key)
@@ -115,7 +116,7 @@ def verify(args):
     report["actions"] = summaries
     if any(row["nonfinite_points"] for row in summaries):
         report["errors"].append("Saved animation has nonfinite keyframes")
-    varying = [action for action, summary in zip(actions, summaries) if summary["varying_curves"] and action.get("endfield_animation_role") != "virtual_facial_source_controls"]
+    varying = [action for action, summary in zip(actions, summaries) if summary["varying_curves"] and action.get("endfield_animation_role") not in source_roles]
     tested = varying if args.motion_actions == 0 else varying[:args.motion_actions]
     report["motion_sampling"] = {"varying_actions": len(varying), "tested_actions": len(tested),
                                  "samples_per_action": args.motion_frames,
@@ -140,11 +141,12 @@ def verify(args):
     control_results = []
     report["source_control_rigs"] = prepared.get("source_control_rigs", [])
     for source in report["source_control_rigs"]:
+        role = source.get("role", "virtual_facial_source_controls")
         control_collection = bpy.data.collections.get(source["collection"])
         if control_collection is None or not control_collection.hide_viewport or not control_collection.hide_render:
             report["errors"].append(f"Supplemental source-control collection is missing or no longer hidden: {source['collection']}")
         objects = [bpy.data.objects.get(name) for name in source["objects"]]
-        if any(obj is None or obj.get("endfield_animation_role") != "virtual_facial_source_controls" for obj in objects):
+        if any(obj is None or obj.get("endfield_animation_role") != role for obj in objects):
             report["errors"].append(f"Supplemental source-control objects or role metadata changed: {source['source_fbx']}")
         source_rigs = []
         for expected in source["armatures"]:
@@ -154,7 +156,7 @@ def verify(args):
             else:
                 source_rigs.append(rig)
         source_actions = [bpy.data.actions.get(name) for name in source["actions"]]
-        if any(action is None or action.get("endfield_animation_role") != "virtual_facial_source_controls" for action in source_actions):
+        if any(action is None or action.get("endfield_animation_role") != role for action in source_actions):
             report["errors"].append(f"Supplemental source-control action inventory changed: {source['source_fbx']}")
         if control_collection is None:
             continue

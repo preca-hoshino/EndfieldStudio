@@ -29,6 +29,24 @@ namespace AnimeStudio
         public EndfieldSkeletalMorphBakeReport LastSkeletalMorphBake { get; private set; }
         public IImported LastSkeletalMorphSourceControls { get; private set; }
 
+        public IEnumerable<UnresolvedAnimationBinding> GetUnresolvedAnimationBindings(AnimationClip clip)
+        {
+            return (clip.m_ClipBindingConstant?.genericBindings ?? new List<GenericBinding>())
+                .Where(binding => binding.typeID == ClassIDType.Transform)
+                .Select(binding => new UnresolvedAnimationBinding
+                {
+                    PathHash = binding.path, Attribute = binding.attribute,
+                    SourcePath = GetPathFromHash(binding.path),
+                }).Where(binding => FixBonePath(binding.SourcePath) == null);
+        }
+
+        public sealed class UnresolvedAnimationBinding
+        {
+            public uint PathHash { get; set; }
+            public uint Attribute { get; set; }
+            public string SourcePath { get; set; }
+        }
+
         public void ConfigureSkeletalMorph(EndfieldSkeletalMorphConfig configuration)
         {
             configuration?.Bind(RootFrame);
@@ -1078,7 +1096,8 @@ namespace AnimeStudio
             }
             else if (binding.typeID == ClassIDType.Transform)
             {
-                var path = FixBonePath(GetPathFromHash(binding.path));
+                var sourcePath = GetPathFromHash(binding.path);
+                var path = FixBonePath(sourcePath) ?? sourcePath;
                 var track = iAnim.FindTrack(path);
 
                 switch (binding.attribute)

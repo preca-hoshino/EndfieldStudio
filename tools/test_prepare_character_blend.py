@@ -5,6 +5,7 @@ Run: blender --background --factory-startup --python tools/test_prepare_characte
 
 from pathlib import Path
 from argparse import Namespace
+import shutil
 import sys
 import tempfile
 
@@ -171,12 +172,16 @@ with tempfile.TemporaryDirectory(prefix="endfield-blend-morph-") as directory:
     bpy.ops.export_scene.fbx(filepath=str(source_directory / "virtual.fbx"), object_types={"ARMATURE"},
                              add_leaf_bones=False, bake_anim=True, bake_anim_use_all_actions=False,
                              bake_anim_use_nla_strips=False)
+    unresolved_directory = animation_directory / "unresolved-transforms"
+    unresolved_directory.mkdir()
+    shutil.copyfile(source_directory / "virtual.fbx", unresolved_directory / "unknown.fbx")
     source_report = prepare(Namespace(fbx=str(directory / "main.fbx"), out=str(directory / "source-controls.blend"),
         renderers=None, animation_fbx=[str(directory / "clip.fbx")], animation_dir=[str(animation_directory)],
         preview_animation=None, bind_pose=False, lod=0))
     source_rigs = [obj for obj in bpy.context.scene.objects if obj.type == "ARMATURE" and
                    obj.get("endfield_animation_role") == "virtual_facial_source_controls"]
-    assert source_report["success"] and len(source_report["source_control_rigs"]) == 1 and len(source_rigs) == 1, source_report
+    assert source_report["success"] and len(source_report["source_control_rigs"]) == 2 and len(source_rigs) == 1, source_report
+    assert {row["role"] for row in source_report["source_control_rigs"]} == {"virtual_facial_source_controls", "unresolved_source_transforms"}
     source_rig = source_rigs[0]
     source_action = source_rig.animation_data.action
     assert source_action and source_action.get("endfield_animation_role") == "virtual_facial_source_controls"

@@ -16,6 +16,10 @@
     "AnimationPattern": "^A_Wpn_misc_0092_battle_normal_skill_(?:hurt_[rfl]|dead|idle|born)$"
   },
   {
+    "RootPattern": "^abilityentity_chr_0036_jsspsi_ultimate_skill_inklong01_postmodel$",
+    "AnimationPattern": "^A_actor_jsspsi_battle_skill_ult_long01$"
+  },
+  {
     "RootPattern": "^abilityentity_chr_0036_jsspsi_ultimate_skill_inklong02_postmodel$",
     "AnimationPattern": "^A_actor_jsspsi_battle_skill_ult_long02$"
   },
@@ -50,6 +54,10 @@
   {
     "RootPattern": "^Att_widget_zhuangfy_bubble_postmodel$",
     "AnimationPattern": "^A_item_widget_zhuangfy_09_relax_sp_02$"
+  },
+  {
+    "RootPattern": "^abilityentity_chr_0030_zhuangfy_ult_mirror_postmodel$",
+    "AnimationPattern": "^A_actor_zhuangfy_battle_skill_ult_02$"
   },
   {
     "RootPattern": "^(?:chr_0030_zhuangfy_ult_postmodel(?:_memory_shell)?|abilityentity_chr_0030_zhuangfy_ult_postmodel)$",

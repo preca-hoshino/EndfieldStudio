@@ -128,6 +128,20 @@ FOV at matching source sample times (1 mm, quaternion dot error 1e-5 and
 0.001 degree tolerances). Camera motion is local source motion, not a complete
 reconstruction of the game's camera director.
 
+Split-animation reports list every `UnresolvedTransformBindings` source hash,
+attribute and available path separately; missing paths no longer collapse into
+one null track. Non-camera missing transforms are additionally preserved in
+`animations/unresolved-transforms/*.fbx` (`UnresolvedTransformFile`). This is a
+virtual editing rig, not recovered parenting or a claim that those curves target
+the selected character. The original hash remains in its `unknown <hash>` node
+name when no source path is available. Such motion must not be rebound to the
+main skeleton by name guesses. Si's `ult_long01` and `ult_long02` motions instead
+belong to their dedicated dragon rigs and are excluded from the main recipe.
+`prepare_character_blend.py` keeps those unresolved rigs hidden and separate,
+just like supplemental facial control rigs. `audit_model_exports.py` checks
+their references and camera documents, and rejects split motions without an
+exported asset instead of accepting zero-keyframe entries silently.
+
 The command writes `load-report.json` before model conversion. Required model
 objects that failed to parse make the run fail. It distinguishes unavailable
 geometry/material/bone references from game components such as colliders and

@@ -50,6 +50,7 @@ public static class CharacterModelExporter
             LoadedAnimationClips = availableClips.Length,
             SelectedAnimationClips = clips.Length,
             IncludeAnimations = includeAnimations,
+            SplitAnimations = splitAnimations,
             AnimationPattern = animationPattern,
             AnimationRules = animationRules?.ToArray(),
             RootPattern = rootPattern,
@@ -170,6 +171,8 @@ public static class CharacterModelExporter
                     if (sourceClip != null)
                     {
                         AttachSourceBindingMetadata(sourceClip, animationReport);
+                        if (converted.LastSkeletalMorphBake == null)
+                            animationReport.UnresolvedTransformBindings = converted.GetUnresolvedAnimationBindings(sourceClip).ToList();
                         ExportCameraAnimation(sourceClip, animationReport, Path.Combine(rootDirectory, "animations"),
                             outputDirectory, UniqueName(SafeName(animation.Name), cameraNames));
                     }
@@ -286,11 +289,22 @@ public static class CharacterModelExporter
         try
         {
             var animation = model.ConvertSingleAnimation(clip);
+            var unresolved = new UnresolvedTransformModel(model, animation);
             animationReport = DescribeAnimation(animation, model);
             AttachSourceBindingMetadata(clip, animationReport);
+            if (model.LastSkeletalMorphBake == null)
+                animationReport.UnresolvedTransformBindings = model.GetUnresolvedAnimationBindings(clip).ToList();
             entry.Animations.Add(animationReport);
             var animationStem = UniqueName(SafeName(animation.Name), usedNames);
             ExportCameraAnimation(clip, animationReport, animationDirectory, outputDirectory, animationStem);
+            if (unresolved.AnimationList[0].TrackList.Count > 0 && animationReport.CameraAnimationFile == null)
+            {
+                var unresolvedDirectory = Path.Combine(animationDirectory, "unresolved-transforms");
+                Directory.CreateDirectory(unresolvedDirectory);
+                var unresolvedPath = Path.Combine(unresolvedDirectory, animationStem + ".fbx");
+                ExportFbx(unresolvedPath, unresolved, false, true);
+                animationReport.UnresolvedTransformFile = Path.GetRelativePath(outputDirectory, unresolvedPath).Replace('\\', '/');
+            }
             if (model.LastSkeletalMorphSourceControls != null)
             {
                 var sourceControlsDirectory = Path.Combine(animationDirectory, "source-controls");
@@ -710,6 +724,41 @@ public static class CharacterModelExporter
         }
     }
 
+    private sealed class UnresolvedTransformModel : IImported
+    {
+        public ImportedFrame RootFrame { get; } = new() { Name = "UnresolvedSourceTransforms", LocalRotation = Quaternion.Zero, LocalScale = Vector3.One };
+        public List<ImportedMesh> MeshList => null!;
+        public List<ImportedMaterial> MaterialList { get; } = new();
+        public List<ImportedTexture> TextureList { get; } = new();
+        public List<ImportedMorph> MorphList { get; } = new();
+        public List<ImportedKeyframedAnimation> AnimationList { get; }
+
+        public UnresolvedTransformModel(ModelConverter model, ImportedKeyframedAnimation animation)
+        {
+            var motion = new ImportedKeyframedAnimation { Name = animation.Name + "_unresolved_transforms", SampleRate = animation.SampleRate, TrackList = new() };
+            AnimationList = new() { motion };
+            foreach (var track in animation.TrackList.Where(track => track.Path != null && model.RootFrame.FindFrameByPath(track.Path) == null))
+            {
+                if (track.Translations.Count + track.Rotations.Count + track.Scalings.Count == 0) continue;
+                var frame = RootFrame;
+                foreach (string name in track.Path.Split('/'))
+                {
+                    var child = frame.FindChild(name, false);
+                    if (child == null)
+                    {
+                        child = new ImportedFrame { Name = name, LocalRotation = Quaternion.Zero, LocalScale = Vector3.One };
+                        frame.AddChild(child);
+                    }
+                    frame = child;
+                }
+                var preserved = motion.FindTrack(frame.Path);
+                preserved.Translations.AddRange(track.Translations);
+                preserved.Rotations.AddRange(track.Rotations);
+                preserved.Scalings.AddRange(track.Scalings);
+            }
+        }
+    }
+
     private sealed class ModelView(ModelConverter model, List<ImportedKeyframedAnimation> animations) : IImported
     {
         public ImportedFrame RootFrame => model.RootFrame;
@@ -724,6 +773,7 @@ public static class CharacterModelExporter
 public sealed class CharacterModelExportReport
 {
     public int Schema { get; init; } = 1;
+    public bool SplitAnimations { get; set; }
     public int SerializedFiles { get; set; }
     public int LoadedObjects { get; set; }
     public int LoadedAnimationClips { get; set; }
@@ -776,7 +826,9 @@ public sealed class CharacterAnimationExportEntry
     public string? File { get; set; }
     public string? SourceControlFile { get; set; }
     public string? CameraAnimationFile { get; set; }
+    public string? UnresolvedTransformFile { get; set; }
     public long CameraSampleCount { get; set; }
+    public List<ModelConverter.UnresolvedAnimationBinding> UnresolvedTransformBindings { get; set; } = [];
     public bool IncludesMorphMeshes { get; set; }
     public string? SerializedFile { get; set; }
     public long PathId { get; set; }

@@ -62,6 +62,27 @@ internal static class CharacterModelScopeRegression
                 animationRules: [new() { RootPattern = "^SharedCharacter$", AnimationPattern = "^MissingMotion$" }]);
             Check(missingRule.Models.Single(item => item.Name == "SharedCharacter").Errors.Any(error => error.Contains("explicit animation rules")),
                 "An owned animation library absent from the load cannot silently pass as bind pose only");
+            var converter = new ModelConverter(manager.assetsFileList[0].Objects.OfType<GameObject>().First(),
+                new ModelConverter.Options { game = manager.Game, collectAnimations = false }, []);
+            converter.ConfigureSkeletalMorph(null);
+            var clip = manager.assetsFileList[0].Objects.OfType<AnimationClip>().First();
+            clip.m_SampleRate = 1;
+            clip.m_ClipBindingConstant = new AnimationClipBindingConstant { genericBindings = new()
+            {
+                new() { typeID = ClassIDType.Transform, attribute = 1, path = 123 },
+                new() { typeID = ClassIDType.Transform, attribute = 1, path = 456 },
+            } };
+            clip.m_MuscleClip = new ClipMuscleConstant { m_StopTime = 1, m_Clip = new Clip
+            {
+                m_StreamedClip = new StreamedClip { data = [], curveCount = 0 },
+                m_DenseClip = new DenseClip { m_FrameCount = 2, m_CurveCount = 6, m_SampleRate = 1,
+                    m_SampleArray = [1, 2, 3, 4, 5, 6, 2, 3, 4, 5, 6, 7] },
+                m_ConstantClip = new ConstantClip { data = [] },
+            } };
+            var converted = converter.ConvertSingleAnimation(clip);
+            Check(converted.TrackList.Count == 2 && converted.TrackList.Select(track => track.Path).Distinct().Count() == 2 &&
+                converter.GetUnresolvedAnimationBindings(clip).Select(binding => binding.PathHash).SequenceEqual(new uint[] { 123, 456 }),
+                "Different missing transform paths must not collapse into one null track; report original binding hashes before filtering");
             Console.WriteLine("PASS: duplicate-root source scoping, path normalization, provenance, empty selection, and source visibility metadata");
             Console.WriteLine("PASS: root animation ownership, unrelated clip exclusion, bind-pose fallback, and missing owned motion errors");
         }

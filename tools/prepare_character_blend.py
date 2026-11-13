@@ -330,23 +330,26 @@ def prepare(args):
         bpy.ops.import_scene.fbx(filepath=str(path), use_anim=True)
         imported_actions = set(bpy.data.actions) - previous_actions
         imported_objects = set(bpy.data.objects) - previous_objects
-        if "source-controls" in {part.casefold() for part in path.parts}:
+        path_roles = {part.casefold() for part in path.parts}
+        if path_roles & {"source-controls", "unresolved-transforms"}:
             # This folder is the exporter's explicit supplemental-asset role.
             # Virtual controls are source motion, not playable skeleton bones.
             # Keep their actual imported rig and native actions together.
-            controls = collection(character, "Animation sources - virtual facial controls")
+            unresolved = "unresolved-transforms" in path_roles
+            role = "unresolved_source_transforms" if unresolved else "virtual_facial_source_controls"
+            controls = collection(character, "Animation sources - unresolved transforms" if unresolved else "Animation sources - virtual facial controls")
             controls.hide_viewport = True
             controls.hide_render = True
             for obj in imported_objects:
-                obj["endfield_animation_role"] = "virtual_facial_source_controls"
+                obj["endfield_animation_role"] = role
                 obj["endfield_auxiliary_source_fbx"] = relative_path(path, output)
                 obj["endfield_auxiliary_source_hierarchy"] = "/".join(object_path(obj))
                 move_object(obj, controls)
             for action in imported_actions:
                 action.use_fake_user = True
-                action["endfield_animation_role"] = "virtual_facial_source_controls"
+                action["endfield_animation_role"] = role
                 action["endfield_source_fbx"] = relative_path(path, output)
-            report["source_control_rigs"].append({"source_fbx": str(path), "collection": controls.name,
+            report["source_control_rigs"].append({"source_fbx": str(path), "collection": controls.name, "role": role,
                 "objects": sorted(obj.name for obj in imported_objects),
                 "armatures": [{"object": obj.name, "bones": len(obj.data.bones)} for obj in sorted(imported_objects, key=lambda obj: obj.name) if obj.type == "ARMATURE"],
                 "actions": sorted(action.name for action in imported_actions)})

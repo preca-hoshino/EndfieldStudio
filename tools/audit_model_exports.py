@@ -64,7 +64,7 @@ def audit(root, files):
     result = {"schema": 1, "root": str(root), "scope": "report references, binary FBX headers, PNG signatures/chunk CRCs; no DCC import",
               "aggregate_reports": [], "models": [], "non_fbx_animations": [], "unresolved_animations": [],
               "source_binding_classes": {}, "pngs": [], "errors": []}
-    totals = {name: 0 for name in ["models", "animation_entries", "animation_fbx", "Meshes", "SkinnedMeshes", "Vertices", "Triangles", "Bones", "Materials", "Textures"]}
+    totals = {name: 0 for name in ["models", "animation_entries", "animation_fbx", "supplemental_fbx", "camera_documents", "Meshes", "SkinnedMeshes", "Vertices", "Triangles", "Bones", "Materials", "Textures"]}
     checked_fbx = {}
 
     def error(context, message):
@@ -110,7 +110,7 @@ def audit(root, files):
                 context = f"{path}: {name}"
                 reported_errors(model, context)
                 totals["models"] += 1
-                for field in totals.keys() - {"models", "animation_entries", "animation_fbx"}:
+                for field in totals.keys() - {"models", "animation_entries", "animation_fbx", "supplemental_fbx", "camera_documents"}:
                     totals[field] += model.get(field, 0)
                 reference = model.get("ModelFile")
                 if not reference:
@@ -139,6 +139,24 @@ def audit(root, files):
                             "unsupported_scalar_bindings": animation.get("UnsupportedScalarBindings", 0), "file": reference})
                     if reference and fbx(path.parent, reference, f"{context}: {clip}"):
                         totals["animation_fbx"] += 1
+                    for field in ("SourceControlFile", "UnresolvedTransformFile"):
+                        if animation.get(field) and fbx(path.parent, animation[field], f"{context}: {clip}: {field}"):
+                            totals["supplemental_fbx"] += 1
+                    camera_reference = animation.get("CameraAnimationFile")
+                    if camera_reference:
+                        camera_path = (path.parent / camera_reference).resolve()
+                        if not camera_path.is_relative_to(path.parent.resolve()):
+                            error(context, "Camera reference escapes its aggregate export directory")
+                        else:
+                            camera = json.loads(camera_path.read_text(encoding="utf-8-sig"))
+                            if camera.get("Name") != clip or not any(binding.get("ClassId") == 20 for binding in camera.get("Bindings", [])):
+                                error(context, f"Invalid typed camera document: {camera_path}")
+                            else:
+                                totals["camera_documents"] += 1
+                    if report.get("SplitAnimations") and not (reference or camera_reference or animation.get("UnresolvedTransformFile")):
+                        error(f"{context}: {clip}", "Selected split animation has no exported motion asset")
+                    if report.get("SplitAnimations") and animation.get("Keyframes", 0) > 0 and not reference:
+                        error(f"{context}: {clip}", "Matched bone keyframes have no animation FBX")
         except (OSError, ValueError, TypeError) as exception:
             error(str(path), exception)
     if not result["aggregate_reports"]:
