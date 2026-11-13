@@ -153,6 +153,13 @@ def audit(root, files):
                                 error(context, f"Invalid typed camera document: {camera_path}")
                             else:
                                 totals["camera_documents"] += 1
+                    if report.get("SplitAnimations"):
+                        if (animation.get("SkeletalMorphBake") or {}).get("NonWeightControlChannels") and not animation.get("SourceControlFile"):
+                            error(f"{context}: {clip}", "Non-weight facial Y/Z controls have no supplemental source-control FBX")
+                        if animation.get("UnresolvedKeyframes", 0) and not (camera_reference or animation.get("UnresolvedTransformFile")):
+                            error(f"{context}: {clip}", "Unmatched transform keyframes have no preserved source motion asset")
+                        if any(binding.get("ClassId") == 20 for binding in animation.get("SourceBindingClasses", [])) and not camera_reference:
+                            error(f"{context}: {clip}", "Typed Camera binding has no camera document")
                     if report.get("SplitAnimations") and not (reference or camera_reference or animation.get("UnresolvedTransformFile")):
                         error(f"{context}: {clip}", "Selected split animation has no exported motion asset")
                     if report.get("SplitAnimations") and animation.get("Keyframes", 0) > 0 and not reference:
@@ -166,6 +173,17 @@ def audit(root, files):
             try:
                 result["pngs"].append({"file": str(path), **check_png(path)})
             except (OSError, ValueError, struct.error) as exception:
+                error(str(path), exception)
+        elif path.name == "camera-verification.json":
+            try:
+                camera_report = json.loads(path.read_text(encoding="utf-8-sig"))
+                if not camera_report.get("success") or not camera_report.get("reopened_saved_blend"):
+                    error(str(path), "Camera saved-scene or FBX roundtrip verification failed")
+                for row in camera_report.get("fbx_files", []):
+                    fbx(root, os.path.relpath(row["file"], root), str(path))
+                    if not row.get("success"):
+                        error(str(path), "Camera FBX source-time roundtrip failed")
+            except (OSError, ValueError, TypeError, KeyError) as exception:
                 error(str(path), exception)
     result["totals"] = {**totals, "binary_fbx_checked": sum(checked_fbx.values()), "pngs_crc_checked": len(result["pngs"]),
                         "non_fbx_animation_entries": len(result["non_fbx_animations"])}
@@ -192,7 +210,7 @@ def main():
             writer.writerow(["sha256", "bytes", "path"])
             count = 0
             for path in files:
-                if path in {output, hashes} or path.suffix.lower() not in {".fbx", ".png", ".blend", ".json"}:
+                if path in {output, hashes} or path.suffix.lower() not in {".fbx", ".png", ".blend", ".json", ".md"}:
                     continue
                 with path.open("rb") as source:
                     digest = hashlib.file_digest(source, "sha256").hexdigest()

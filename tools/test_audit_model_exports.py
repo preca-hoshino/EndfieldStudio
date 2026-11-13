@@ -29,6 +29,10 @@ class MotionAuditTests(unittest.TestCase):
             motion["UnresolvedTransformFile"] = "missing.fbx"
             self.assertFalse(run()["success"])
             motion["UnresolvedTransformFile"] = "model.fbx"
+            motion["SkeletalMorphBake"] = {"NonWeightControlChannels": [{"PathHash": 123}]}
+            del motion["SourceControlFile"]
+            self.assertFalse(run()["success"])
+            motion["SourceControlFile"] = "model.fbx"
             motion["CameraAnimationFile"] = "missing.camera.json"
             self.assertFalse(run()["success"])
             (root / "missing.camera.json").write_text(json.dumps({"Name": "Motion", "Bindings": [{"ClassId": 20}]}))

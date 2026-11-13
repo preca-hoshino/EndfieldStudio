@@ -141,6 +141,14 @@ belong to their dedicated dragon rigs and are excluded from the main recipe.
 just like supplemental facial control rigs. `audit_model_exports.py` checks
 their references and camera documents, and rejects split motions without an
 exported asset instead of accepting zero-keyframe entries silently.
+The audit also requires supplemental assets when facial Y/Z or unmatched
+keyframes are reported, checks camera roundtrip reports when present, and
+includes Markdown delivery instructions in the optional SHA-256 manifest.
+
+Native model FBX uses meter-valued coordinates with unit scale 100. Camera FBX
+written by Blender instead uses centimeter-valued coordinates with unit scale 1;
+its world-space meter positions are verified by reimporting the file. Do not
+apply the legacy unit-metadata patch to these Blender-generated camera files.
 
 The command writes `load-report.json` before model conversion. Required model
 objects that failed to parse make the run fail. It distinguishes unavailable
