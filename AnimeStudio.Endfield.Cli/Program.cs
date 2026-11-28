@@ -48,6 +48,9 @@ internal static partial class Program
                               [--max-memory-gb N] [--scratch <dir>] [--keep-bundles]
                               (select original asset paths and all bundle dependencies;
                                export skinned FBX, animation, PNG textures and material maps)
+          endfield-dump scene --vfs <streaming_assets_path> --out <dir> --scene-id <pc_streaming_id>
+                              [--base-vfs <fallback_streaming_assets>] [--list]
+                              (resolve streamed LOD0 meshes and export placed static FBX on Windows x64)
           endfield-dump audio   --vfs <streaming_assets_path> --out <dir>
                                 [--language all|chinese|english|japanese|korean]
                                 [--format wem|wav|mp3] [--block all|audio|initialaudio|auditaudio|voice|hotfixaudio|nonvoice]
@@ -100,6 +103,7 @@ internal static partial class Program
                 "extract" => await RunExtract(args[1..]),
                 "original" => RunOriginal(args[1..]),
                 "model" => RunModel(args[1..]),
+                "scene" => RunScene(args[1..]),
                 "audio" => RunAudio(args.AsSpan(1)),
                 "video" => RunVideo(args.AsSpan(1)),
                 "inspect-bundle" => RunInspectBundle(args.AsSpan(1)),

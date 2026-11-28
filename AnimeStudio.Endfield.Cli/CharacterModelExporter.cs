@@ -381,8 +381,13 @@ public static class CharacterModelExporter
         var slots = hierarchy.SelectMany(gameObject => GetRenderers(gameObject))
             .SelectMany(renderer => renderer.m_Materials)
             .Select(pointer => pointer.TryGet(out var material) ? material : null)
-            .Where(material => material != null)
-            .SelectMany(material => material!.m_SavedProperties.m_TexEnvs)
+            .OfType<Material>();
+        return CreateOptions(game, materials, slots);
+    }
+
+    internal static ModelConverter.Options CreateOptions(Game game, HashSet<Material> materials, IEnumerable<Material> sourceMaterials)
+    {
+        var slots = sourceMaterials.SelectMany(material => material.m_SavedProperties.m_TexEnvs)
             .Select(slot => slot.Key).Distinct(StringComparer.Ordinal);
         return new ModelConverter.Options
         {
@@ -591,7 +596,7 @@ public static class CharacterModelExporter
         });
     }
 
-    private static void NormalizeTextureNames(ModelConverter converted)
+    internal static void NormalizeTextureNames(IImported converted)
     {
         var names = new Dictionary<string, string>(StringComparer.Ordinal);
         var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -605,7 +610,7 @@ public static class CharacterModelExporter
             if (names.TryGetValue(texture.Name, out var fileName)) texture.Name = fileName;
     }
 
-    private static object[] CreateMaterialDocuments(HashSet<Material> materials, ModelConverter converted)
+    internal static object[] CreateMaterialDocuments(HashSet<Material> materials, IImported converted)
     {
         return materials.OrderBy(material => material.m_Name, StringComparer.Ordinal).Select(material =>
         {
@@ -657,7 +662,7 @@ public static class CharacterModelExporter
             .Concat(track.Scalings.Select(key => key.time))
             .Concat(track.BlendShape?.Keyframes.Select(key => key.time) ?? Enumerable.Empty<float>());
 
-    private static void ExportFbx(string path, IImported model, bool skins, bool castToBone = false)
+    internal static void ExportFbx(string path, IImported model, bool skins, bool castToBone = false)
     {
         // The inherited FBX exporter temporarily changes the process directory.
         lock (FbxLock)

@@ -59,6 +59,9 @@ ManagedReferenceRegression.Run();
 SkeletalMorphRegression.Run();
 UnityAnimationScalarSamplerRegression.Run();
 CameraAnimationRegression.Run();
+StreamedSceneRegression.Run();
+if (args.Length == 2 && args[0] == "--fbx-fixture")
+    StreamedSceneRegression.ExportFbxFixture(Path.GetFullPath(args[1]));
 
 // Optional bounded read-only validation against installed real bank packages.
 if (args.Length == 2 && args[0] == "--vfs")

@@ -608,6 +608,7 @@ End-to-end image extract: \~70× faster than upstream (524s vs \~10 hours estima
 ## Known limitations
 
 - **Character and AnimationClip export**: the [`model` command](docs/character-export.md) exports rigged FBX, decoded ACL bone/morph keyframes, and PNG textures on Windows x64. Custom game shaders and procedural Animator/gameplay parameters require reconstruction in the destination software; source material slots and unsupported binding classes remain in reports.
+- **Streamed PC scene export**: the [`scene` command](docs/scene-export.md) reconstructs static LOD0 mesh placements as FBX with material and PNG sidecars. The character training room is a verified example.
 - **Mesh export**: `original` exports renderable geometry as OBJ and preserves auxiliary mesh data in JSON. It does not reconstruct a complete FBX, rigged scene, or Unity project; valid empty/baked collision representations are recorded separately.
 - **Windows builds**: supported (Texture2DDecoder.Windows + Ooz.dll are included). Audio/video pipelines need Windows builds of vgmstream-cli and ffmpeg. macOS untested.
 

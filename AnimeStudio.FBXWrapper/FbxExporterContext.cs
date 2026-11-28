@@ -267,17 +267,12 @@ namespace AnimeStudio.FbxInterop
 
                 AsFbxMeshInitControlPoints(mesh, importedMesh.VertexList.Count);
 
+                // Create non-UV elements on layer 0 before extra UV sets create more FBX layers.
+                AsFbxMeshCreateElementMaterial(mesh);
+
                 if (importedMesh.hasNormal)
                 {
                     AsFbxMeshCreateElementNormal(mesh);
-                }
-
-                for (int i = 0; i < importedMesh.hasUV.Length; i++)
-                {
-                    if (!importedMesh.hasUV[i]) { continue; }
-
-                    var type = importedMesh.uvType[i];
-                    AsFbxMeshCreateUV(mesh, i, type);
                 }
 
                 if (importedMesh.hasTangent)
@@ -290,7 +285,13 @@ namespace AnimeStudio.FbxInterop
                     AsFbxMeshCreateElementVertexColor(mesh);
                 }
 
-                AsFbxMeshCreateElementMaterial(mesh);
+                for (int i = 0; i < importedMesh.hasUV.Length; i++)
+                {
+                    if (!importedMesh.hasUV[i]) { continue; }
+
+                    var type = importedMesh.uvType[i];
+                    AsFbxMeshCreateUV(mesh, i, type);
+                }
 
                 foreach (var meshObj in importedMesh.SubmeshList)
                 {
