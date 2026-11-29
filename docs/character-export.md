@@ -191,6 +191,17 @@ animation report lists source binding classes and unsupported scalar bindings;
 a clip with no matching bone or morph keyframes is retained in the report and
 does not create an empty FBX. Constant-key clips remain usable static poses.
 
+**Humanoid body-motion limitation:** decoded Animator scalar bindings are not
+converted into Humanoid muscle animation or baked onto FBX bones by the model
+exporter. Consequently a clip can contain valid accessory or finger tracks
+while its principal body motion is missing. The `UnsupportedScalarBindings` and
+`SourceBindingClasses` report fields identify omitted bindings, but include
+non-muscle parameters too; do not assign them to bones by name or index alone.
+Recovering body motion requires the matching authored Avatar, evaluation of the
+Humanoid channels, and a deliberate root-motion policy outside this FBX path.
+Successful export and resolved paths for existing tracks do not establish full
+source animation coverage.
+
 Virtual skeletal facial clips require the matching authored face configuration.
 The managed-reference TypeTree reader decodes that configuration with bounds and
 schema checks. Control path hashes are resolved exactly, and their streamed
