@@ -1,5 +1,8 @@
 dist/*
 
+# Local VS Code settings may contain machine-specific paths.
+.vscode/settings.json
+
 # Local game asset exports, inventories, and validation output.
 /ExtractedAssets/
 
