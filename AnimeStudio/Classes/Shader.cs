@@ -1213,6 +1213,19 @@ namespace AnimeStudio
         }
     }
 
+    // HGSCLRU v1 layout informed by endfield-animestudio commit 167dcc2
+    // (MIT; see LICENSE). Offsets are relative to decompressed segments.
+    public sealed class HgShaderRange
+    {
+        public uint offset, length, segment;
+    }
+
+    public sealed class HgShaderPlatform
+    {
+        public uint header;
+        public HgShaderRange[] ranges;
+    }
+
     public class SubShaderBlob
     {
         public int m_ShaderLOD;
@@ -1220,6 +1233,8 @@ namespace AnimeStudio
         public uint[][] m_Offsets;
         public uint[][] m_CompressedLengths;
         public uint[][] m_DecompressedLengths;
+        public HgShaderPlatform[] m_HgPlatforms;
+        public StreamingInfo m_HgStreamData;
 
         public SubShaderBlob(ObjectReader reader)
         {
@@ -1229,6 +1244,38 @@ namespace AnimeStudio
             m_Offsets = reader.ReadUInt32ArrayArray();
             m_CompressedLengths = reader.ReadUInt32ArrayArray();
             m_DecompressedLengths = reader.ReadUInt32ArrayArray();
+            if (m_CompressedBlob.Length == 8 && System.Text.Encoding.ASCII.GetString(m_CompressedBlob, 0, 7) == "HGSCLRU")
+            {
+                if (m_CompressedBlob[7] != 1) throw new InvalidDataException("Unsupported HGSCLRU version");
+                int count = reader.ReadInt32Clamped(128);
+                if (count != m_Offsets.Length || count != m_CompressedLengths.Length || count != m_DecompressedLengths.Length)
+                    throw new InvalidDataException("HGSCLRU platform table dimensions differ");
+                m_HgPlatforms = new HgShaderPlatform[count];
+                long required = 0;
+                for (int i = 0; i < count; i++)
+                {
+                    if (m_Offsets[i].Length != m_CompressedLengths[i].Length || m_Offsets[i].Length != m_DecompressedLengths[i].Length)
+                        throw new InvalidDataException("HGSCLRU segment table dimensions differ");
+                    for (int j = 0; j < m_Offsets[i].Length; j++)
+                        required = Math.Max(required, (long)m_Offsets[i][j] + m_CompressedLengths[i][j]);
+                    uint header = reader.ReadUInt32();
+                    int ranges = reader.ReadInt32Clamped(1_000_000);
+                    if ((long)ranges * 12 > reader.BytesLeft()) throw new EndOfStreamException("Truncated HGSCLRU ranges");
+                    var platform = new HgShaderPlatform { header = header, ranges = new HgShaderRange[ranges] };
+                    for (int j = 0; j < ranges; j++)
+                    {
+                        var range = new HgShaderRange { offset = reader.ReadUInt32(), length = reader.ReadUInt32(), segment = reader.ReadUInt32() };
+                        if (range.segment >= m_DecompressedLengths[i].Length ||
+                            (long)range.offset + range.length > m_DecompressedLengths[i][range.segment])
+                            throw new InvalidDataException("HGSCLRU range exceeds decompressed segment");
+                        platform.ranges[j] = range;
+                    }
+                    m_HgPlatforms[i] = platform;
+                }
+                m_HgStreamData = new StreamingInfo(reader);
+                if (m_HgStreamData.offset < 0 || m_HgStreamData.size < required || string.IsNullOrEmpty(m_HgStreamData.path))
+                    throw new InvalidDataException("HGSCLRU resource range is incomplete");
+            }
         }
     }
 

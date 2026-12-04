@@ -51,6 +51,12 @@ internal static class ModelSelectionRegression
                     "Every selected source must identify the physical base layer while preserving current index entries");
             }
             Check(Directory.GetFiles(output).Length == 1, "List mode must write only the reviewable selection document");
+            string vfxOutput = Path.Combine(root, "vfx");
+            Check(Invoke(primary, baseline, vfxOutput, "assets/character/root\\.prefab", "vfx") == 0 &&
+                File.ReadAllBytes(Path.Combine(vfxOutput, "selection.json")).SequenceEqual(File.ReadAllBytes(Path.Combine(output, "selection.json"))),
+                "VFX list mode must use the same manifest closure and VFS overlay as model list mode");
+            Check(Invoke(primary, baseline, vfxOutput, "assets/character/root\\.prefab", "vfx") == 2,
+                "VFX must not overwrite an existing report");
             string baseManifest = VfsOverlayRegression.WritePhysicalChunk(baseline, BlockType.BundleManifest, 99, manifest);
             System.IO.File.Delete(latestManifest);
             Check(Invoke(primary, baseline, Path.Combine(root, "base-manifest"), "assets/character/root\\.prefab") == 0,
@@ -72,14 +78,14 @@ internal static class ModelSelectionRegression
         finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
     }
 
-    private static int Invoke(string primary, string baseline, string output, string pattern)
+    private static int Invoke(string primary, string baseline, string output, string pattern, string command = "model")
     {
         TextWriter previousOut = Console.Out, previousError = Console.Error;
         using var captured = new StringWriter();
         try
         {
             Console.SetOut(captured); Console.SetError(captured);
-            return CliProgram.Main(["model", "--vfs", primary, "--base-vfs", baseline, "--out", output,
+            return CliProgram.Main([command, "--vfs", primary, "--base-vfs", baseline, "--out", output,
                 "--asset-path", pattern, "--list"]).GetAwaiter().GetResult();
         }
         finally { Console.SetOut(previousOut); Console.SetError(previousError); }

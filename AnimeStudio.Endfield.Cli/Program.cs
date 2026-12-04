@@ -36,9 +36,15 @@ internal static partial class Program
                                 [--block <type>...] [--bundle-name <regex>] [--limit N]
                                 [--source <Block/source_path>...]
                                 [--max-memory-gb N] [--scratch <dir>]
-                                [--raw] [--metadata] [--resources] [--full]
-                                (default: lean — decoded png/obj/bytes + Material/Mesh .json
-                                 sidecars; undecoded objects are index-only with source offsets)
+                                [--raw] [--metadata] [--resources] [--full] [--shader-index]
+                                [--shader-program <platform-index:blob-index> --shader-path-id <id> --shader-lod <lod>
+                                 [--shader-compile-probe [--shader-probe-material <vfx-material.json>]
+                                    [--shader-probe-linear-repeat <slot>]...
+                                    [--shader-probe-linear-repeat-u-clamp-v <slot>]...
+                                    [--shader-probe-linear-clamp <slot>]...
+                                    [--shader-probe-linear-clamp-compare <slot>]...]]
+                                (default: lean — decoded png/obj/bytes, diagnostic shader text and
+                                 Material/Mesh/Shader .json sidecars; other objects are index-only)
           endfield-dump model --vfs <streaming_assets_path> --out <dir> --asset-path <regex>
                               [--root-name <regex>] [--model-path <regex>] [--list] [--threads N]
                               [--base-vfs <fallback_streaming_assets>] [--split-animations]
@@ -48,6 +54,11 @@ internal static partial class Program
                               [--max-memory-gb N] [--scratch <dir>] [--keep-bundles]
                               (select original asset paths and all bundle dependencies;
                                export skinned FBX, animation, PNG textures and material maps)
+          endfield-dump vfx   --vfs <streaming_assets_path> --out <dir> --asset-path <regex>
+                              [--base-vfs <fallback_streaming_assets>] [--list] [--threads N]
+                              [--max-memory-gb N] [--scratch <dir>] [--keep-bundles]
+                              (preserve VFX prefabs, particle settings, curves, material/texture/mesh
+                               inputs and source references; does not simulate in-game effects)
           endfield-dump scene --vfs <streaming_assets_path> --out <dir> --scene-id <pc_streaming_id>
                               [--base-vfs <fallback_streaming_assets>] [--list]
                               (resolve streamed LOD0 meshes and export placed static FBX on Windows x64)
@@ -102,7 +113,7 @@ internal static partial class Program
                 "inspect" => RunInspect(args.AsSpan(1)),
                 "extract" => await RunExtract(args[1..]),
                 "original" => RunOriginal(args[1..]),
-                "model" => RunModel(args[1..]),
+                "model" or "vfx" => RunModelOrVfx(command, args[1..]),
                 "scene" => RunScene(args[1..]),
                 "audio" => RunAudio(args.AsSpan(1)),
                 "video" => RunVideo(args.AsSpan(1)),

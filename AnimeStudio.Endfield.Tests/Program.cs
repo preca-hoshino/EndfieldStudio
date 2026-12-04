@@ -56,6 +56,10 @@ MorphRoutingRegression.Run();
 CharacterModelScopeRegression.Run();
 SkippedObjectTypesRegression.Run();
 ManagedReferenceRegression.Run();
+VfxExportRegression.Run();
+ShaderArchiveRegression.Run();
+if (args.Length == 3 && args[0] == "--shader-segments")
+    ShaderArchiveRegression.TestInstalledSegments(args[1], args[2]);
 SkeletalMorphRegression.Run();
 UnityAnimationScalarSamplerRegression.Run();
 CameraAnimationRegression.Run();

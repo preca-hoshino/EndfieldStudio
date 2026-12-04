@@ -331,6 +331,13 @@ For Unity bundles, Texture2D becomes PNG, renderable Mesh becomes OBJ, and
 TextAsset becomes bytes. The converted extension is appended to the source path
 (for example, `texture.tga.png`). Material texture slots and Mesh auxiliary data,
 including skin/bind-pose fields, are written to `.Material.json` / `.Mesh.json`.
+Shader objects additionally get `.Shader.json` with parsed properties, keywords,
+LOD/chunk information and conversion status. Where supported, `.shader.txt` is
+converter output for analysis, **not** a valid original shader source. Streamed
+or unsupported shader data remains unresolved; use `--raw` to preserve exact
+serialized object bytes. See [VFX export](docs/vfx-export.md) for the tested
+Endfield shader limitation.
+
 Subassets use `.subassets/<Type>/...`; objects without a resolved path use
 `_unmapped/...`. Other supported VFS files retain their source paths, and only
 `.lua` files receive Lua decryption/normalization.
@@ -345,7 +352,7 @@ or `error`, and make the run return a nonzero exit code.
 
 | Mode | Additional output | Material/Mesh details |
 | ---- | ----------------- | --------------------- |
-| Default | Decoded files and `_index.jsonl` | Separate `.Material.json` / `.Mesh.json`, linked by `details_path` |
+| Default | Decoded files and `_index.jsonl` | Separate `.Material.json` / `.Mesh.json` / `.Shader.json`, linked by `details_path` |
 | `--raw` | Exact serialized `.raw` objects | Same details JSON as default, still linked by `details_path` |
 | `--metadata` | Per-object `.metadata.json` | Stored in metadata's `details` field |
 | `--resources` | Embedded streams under `_resources/`, with resource metadata | Same as default unless `--metadata` is also set |
@@ -456,6 +463,7 @@ references; use `--names` with `--manifest` to collect matches.
 | `inspect` | Parse bundle internal object type distribution (for research)                    |
 | `extract` | Stage 1 + 2 + 3 full pipeline, regex-export images                               |
 | `original` | Export supported non-media assets under source paths, with a JSONL index       |
+| `vfx`     | [Archive visual effects](docs/vfx-export.md) with prefab settings, curves, material slots, PNGs and OBJ meshes |
 | `audio`   | Extract Wwise audio (WEM / WAV / MP3) with AudioDialog path mapping              |
 | `video`   | Extract videos (USM / MP4) via native demuxer + ffmpeg                           |
 

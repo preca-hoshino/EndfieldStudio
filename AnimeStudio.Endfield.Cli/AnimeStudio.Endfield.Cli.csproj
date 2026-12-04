@@ -21,4 +21,12 @@
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </Content>
   </ItemGroup>
+  <!-- Opt-in for local compile diagnostics; do not add the native decoder to normal CLI distributions. -->
+  <ItemGroup Condition="'$(EnableShaderCompileProbe)' == 'true'">
+    <Content Include="..\AnimeStudio.Libraries\x64\HLSLDecompiler.dll">
+      <Link>x64\HLSLDecompiler.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>Never</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
 </Project>

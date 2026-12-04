@@ -106,12 +106,17 @@ internal static partial class Program
         public readonly OriginalOutput Output;
         private readonly StreamWriter index;
         private readonly object gate = new();
-        public int Failures, Written, Unmapped, Skipped, Bundles;
+        public int Failures, Written, Unmapped, Skipped, Bundles, ShaderProgramsExtracted;
         // Lean by default: undecoded object bytes, per-object metadata JSON and
         // .resS copies are reconstructible from the bundles named in the index
         // (source_path + serialized_file + source_offset/source_size), and
         // writing them multiplied the tree to ~14.5M files. They are opt-in.
-        public bool KeepRaw, KeepMetadata, KeepResources;
+        public bool KeepRaw, KeepMetadata, KeepResources, KeepShaderIndex, ShaderCompileProbe;
+        public (int Platform, int Blob)? ShaderProgram;
+        public string? ShaderProbeMaterial;
+        public IReadOnlyDictionary<int, HgShaderLabProbe.SamplerOverride>? ShaderProbeSamplers;
+        public long? ShaderPathId;
+        public int? ShaderLod;
         public OriginalRun(string root)
         {
             Output = new(root);
@@ -132,10 +137,14 @@ internal static partial class Program
 
     private static int RunOriginal(string[] args)
     {
-        string? vfs = null, output = null, scratchArg = null, pattern = null;
+        string? vfs = null, output = null, scratchArg = null, pattern = null, shaderProbeMaterial = null;
+        var shaderProbeSamplers = new Dictionary<int, HgShaderLabProbe.SamplerOverride>();
         int threads = Math.Min(Environment.ProcessorCount, 4), limit = int.MaxValue;
         double memoryGb = 4;
-        bool keepRaw = false, keepMetadata = false, keepResources = false;
+        bool keepRaw = false, keepMetadata = false, keepResources = false, shaderIndex = false, shaderCompileProbe = false;
+        (int Platform, int Blob)? shaderProgram = null;
+        long? shaderPathId = null;
+        int? shaderLod = null;
         var blocks = new List<BlockType>();
         var exactSources = new HashSet<string>(StringComparer.Ordinal);
         for (int i = 0; i < args.Length; i++)
@@ -155,6 +164,37 @@ internal static partial class Program
                 case "--raw": keepRaw = true; break;
                 case "--metadata": keepMetadata = true; break;
                 case "--resources": keepResources = true; break;
+                case "--shader-index": shaderIndex = true; break;
+                case "--shader-compile-probe": shaderCompileProbe = true; break;
+                case "--shader-probe-material": shaderProbeMaterial = value(args[i]); break;
+                case "--shader-probe-linear-repeat":
+                case "--shader-probe-linear-repeat-u-clamp-v":
+                case "--shader-probe-linear-clamp":
+                case "--shader-probe-linear-clamp-compare":
+                {
+                    string option = args[i];
+                    var sampler = option switch
+                    {
+                        "--shader-probe-linear-repeat" => HgShaderLabProbe.SamplerOverride.LinearRepeat,
+                        "--shader-probe-linear-repeat-u-clamp-v" => HgShaderLabProbe.SamplerOverride.LinearRepeatUClampV,
+                        "--shader-probe-linear-clamp" => HgShaderLabProbe.SamplerOverride.LinearClamp,
+                        _ => HgShaderLabProbe.SamplerOverride.LinearClampCompare,
+                    };
+                    if (!int.TryParse(value(option), NumberStyles.None, CultureInfo.InvariantCulture, out int slot) ||
+                        slot is < 0 or > 15 || !shaderProbeSamplers.TryAdd(slot, sampler))
+                        throw new ArgumentException($"{option} requires a unique fragment sampler slot (0–15)");
+                    break;
+                }
+                case "--shader-path-id": shaderPathId = long.Parse(value(args[i]), CultureInfo.InvariantCulture); break;
+                case "--shader-lod": shaderLod = int.Parse(value(args[i]), CultureInfo.InvariantCulture); break;
+                case "--shader-program":
+                {
+                    string[] pair = value(args[i]).Split(':');
+                    if (pair.Length != 2 || !int.TryParse(pair[0], out int platform) || !int.TryParse(pair[1], out int blob) || platform < 0 || blob < 0)
+                        throw new ArgumentException("--shader-program requires nonnegative platform-index:blob-index");
+                    shaderProgram = (platform, blob);
+                    break;
+                }
                 case "--full": keepRaw = keepMetadata = keepResources = true; break;
                 default: throw new ArgumentException($"Unknown original argument: {args[i]}");
             }
@@ -163,6 +203,14 @@ internal static partial class Program
         if (threads < 1 || limit < 1 || !double.IsFinite(memoryGb) || memoryGb < 0.25 || memoryGb > 128)
             throw new ArgumentException("threads/limit must be positive; max-memory-gb must be between 0.25 and 128");
         if (blocks.Any(block => !IsOriginalBlock(block))) throw new ArgumentException("original excludes classified Table/JsonData and audio/video blocks");
+        if (shaderProgram is not null && (exactSources.Count != 1 || shaderPathId is null || shaderLod is null))
+            throw new ArgumentException("--shader-program requires exactly one --source plus --shader-path-id and --shader-lod");
+        if (shaderProbeSamplers.Count != 0 && !shaderCompileProbe)
+            throw new ArgumentException("Shader sampler overrides require --shader-compile-probe");
+        if (shaderProbeMaterial is not null && !shaderCompileProbe) throw new ArgumentException("--shader-probe-material requires --shader-compile-probe");
+        if (shaderCompileProbe && shaderProgram is null) throw new ArgumentException("--shader-compile-probe requires --shader-program");
+        if (shaderProgram is null && (shaderPathId is not null || shaderLod is not null))
+            throw new ArgumentException("--shader-path-id and --shader-lod require --shader-program");
         if (exactSources.Count > 0 && (pattern is not null || limit != int.MaxValue))
             throw new ArgumentException("--source cannot be combined with --bundle-name or --limit");
         if ((pattern is not null || limit != int.MaxValue) &&
@@ -205,7 +253,8 @@ internal static partial class Program
             throw new InvalidDataException("original selection contains duplicate VFS source paths");
         string scratch = Path.Combine(scratchArg ?? Path.GetTempPath(), "endfield-original-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(scratch);
-        using var run = new OriginalRun(output) { KeepRaw = keepRaw, KeepMetadata = keepMetadata, KeepResources = keepResources };
+        using var run = new OriginalRun(output) { KeepRaw = keepRaw, KeepMetadata = keepMetadata, KeepResources = keepResources, KeepShaderIndex = shaderIndex, ShaderProgram = shaderProgram, ShaderCompileProbe = shaderCompileProbe, ShaderProbeMaterial = shaderProbeMaterial, ShaderProbeSamplers = shaderProbeSamplers,
+            ShaderPathId = shaderPathId, ShaderLod = shaderLod };
         var manifests = new List<OriginalAssetManifest>();
         try
         {
@@ -270,6 +319,8 @@ internal static partial class Program
         }
         finally { Directory.Delete(scratch, recursive: true); }
         Console.WriteLine($"original written = {run.Written}; bundles = {run.Bundles}; unmapped = {run.Unmapped}; skipped = {run.Skipped}");
+        if (shaderProgram is not null && run.ShaderProgramsExtracted != 1)
+            run.Fail("shader-program", new InvalidDataException($"Expected exactly one streamed shader program; extracted {run.ShaderProgramsExtracted}"));
         Console.WriteLine($"original failures = {run.Failures}");
         return run.Failures == 0 ? 0 : 2;
     }
@@ -431,6 +482,7 @@ internal static partial class Program
                     if (pathKind == "unmapped") Interlocked.Increment(ref run.Unmapped);
                     if (resolved is not null && IsOriginalMediaPath(resolved.Path)) { Interlocked.Increment(ref run.Skipped); continue; }
                     string? decoded = null;
+                    var shaderIndexes = new List<string>();
                     string? decodeError = null;
                     string? rawOnlyReason = null;
                     object? details = null;
@@ -475,6 +527,99 @@ internal static partial class Program
                                     scale = pair.Value.m_Scale, offset = pair.Value.m_Offset }),
                                 material.m_SavedProperties.m_Floats, material.m_SavedProperties.m_Ints, material.m_SavedProperties.m_Colors };
                         }
+                        else if (info.classID == (int)AS.ClassIDType.Shader)
+                        {
+                            var shader = new AS.Shader(reader);
+                            var conversion = ShaderArchive.Convert(shader, budget);
+                            CheckBudget();
+                            details = ShaderArchive.Describe(shader, conversion);
+                            bool selectedProgram = run.ShaderProgram is not null && info.m_PathID == run.ShaderPathId;
+                            if ((run.KeepShaderIndex || selectedProgram) && shader.subShaderBlobs is not null)
+                            {
+                                foreach (var blob in shader.subShaderBlobs.Where(blob => blob.m_HgStreamData is not null))
+                                {
+                                    if (!run.KeepShaderIndex && blob.m_ShaderLOD != run.ShaderLod) continue;
+                                    string nameOfResource = Path.GetFileName(blob.m_HgStreamData.path.Replace('\\', '/'));
+                                    if (!manager.ResourceFileReaders.TryGetValue(nameOfResource, out var resource))
+                                        throw new FileNotFoundException($"Shader resource not found: {blob.m_HgStreamData.path}");
+                                    if (run.KeepShaderIndex)
+                                    {
+                                        var index = HgShaderIndex.Build(shader, blob, resource.BaseStream, budget / 4);
+                                        CheckBudget();
+                                        shaderIndexes.Add(run.Output.Write(basis + $".LOD{blob.m_ShaderLOD}.shader-index.json", identity + $":shader-index:{blob.m_ShaderLOD}",
+                                            stream => JsonSerializer.Serialize(stream, new { schema = 1, source = identity, shader = shader.Name,
+                                                lod = blob.m_ShaderLOD, platforms = shader.platforms?.Select(p => p.ToString()), index.Records, index.Variants }, OriginalJson)));
+                                    }
+                                    if (selectedProgram && run.ShaderProgram is { } selection && blob.m_ShaderLOD == run.ShaderLod)
+                                    {
+                                        var program = HgShaderProgram.Extract(blob, resource.BaseStream, budget / 4, selection.Platform, selection.Blob);
+                                        var references = HgShaderProgram.FindVariantReferences(shader, blob.m_ShaderLOD, program);
+                                        var bindingEvidence = HgShaderProgram.CompareBindings(shader, blob, resource.BaseStream, budget / 4, program, references);
+                                        var probeMaterial = run.ShaderProbeMaterial is { } sidecar
+                                            ? HgMaterialProbeInput.Read(sidecar, sf.fileName, info.m_PathID, program, references) : null;
+                                        var probeTextures = probeMaterial is null ? [] :
+                                            HgShaderLabProbe.FindTextureProperties(bindingEvidence, shader.m_ParsedForm?.m_PropInfo?.m_Props);
+                                        HgProbeConstantBuffers.Access[] bufferAccesses = [];
+                                        string? probeText = run.ShaderCompileProbe ? HgShaderLabProbe.Translate(program, probeMaterial, probeTextures, out bufferAccesses, run.ShaderProbeSamplers) : null;
+                                        var commonBuffers = HgShaderCommonBuffers.Collect(shader, references);
+                                        var probeBuffers = probeText is not null && probeMaterial is not null
+                                            ? HgMaterialBufferPacking.Prepare(program, bindingEvidence, probeMaterial, commonBuffers) : [];
+                                        var bufferInputs = new List<object>();
+                                        string? probePath = null;
+                                        if (probeText is not null)
+                                        {
+                                            foreach (var input in probeBuffers)
+                                            {
+                                                string path = run.Output.Write(basis + $".LOD{blob.m_ShaderLOD}.p{selection.Platform}.b{selection.Blob}.{input.Slot.Name}.probe-buffer.bin",
+                                                    identity + $":shader-probe-buffer:{blob.m_ShaderLOD}:{selection.Platform}:{selection.Blob}:{input.Slot.Name}",
+                                                    stream => stream.Write(input.Data.Bytes));
+                                                var access = bufferAccesses.Single(a => a.Slot == input.Slot);
+                                                bufferInputs.Add(new { path, input.Slot, status = "diagnostic_partial", input.LayoutStatus, input.Data.Fields, input.Data.UnmappedZeroFill,
+                                                    StaticReadOffsetsInUnmappedZeroFill = input.Data.FindUnmappedReads(access.StaticByteOffsets) });
+                                            }
+                                            probePath = run.Output.Write(basis + $".LOD{blob.m_ShaderLOD}.p{selection.Platform}.b{selection.Blob}.compile-probe.shader",
+                                                identity + $":shader-probe:{blob.m_ShaderLOD}:{selection.Platform}:{selection.Blob}", stream =>
+                                                {
+                                                    using var writer = new StreamWriter(stream, new UTF8Encoding(false), leaveOpen: true);
+                                                    writer.Write(probeText);
+                                                });
+                                        }
+                                        var stagePaths = new List<object>();
+                                        for (int stageIndex = 0; stageIndex < program.Stages.Count; stageIndex++)
+                                        {
+                                            var stage = program.Stages[stageIndex];
+                                            string extension = stage.Encoding == "DXBC" ? "dxbc" : "smolv";
+                                            string path = run.Output.Write(basis + $".LOD{blob.m_ShaderLOD}.p{selection.Platform}.b{selection.Blob}.s{stageIndex}.{extension}",
+                                                identity + $":shader-stage:{blob.m_ShaderLOD}:{selection.Platform}:{selection.Blob}:{stageIndex}", stream => stream.Write(stage.Bytes));
+                                            stagePaths.Add(new { path, stage.Encoding, stage.StageName, stage.Sha256, stage.DxbcBindings });
+                                        }
+                                        shaderIndexes.Add(run.Output.Write(basis + $".LOD{blob.m_ShaderLOD}.p{selection.Platform}.b{selection.Blob}.program.json",
+                                            identity + $":shader-program:{blob.m_ShaderLOD}:{selection.Platform}:{selection.Blob}",
+                                            stream => JsonSerializer.Serialize(stream, new { schema = 1, source = identity, shader = shader.Name,
+                                                lod = blob.m_ShaderLOD, program.Platform, program.BlobIndex, program.Keywords, stages = stagePaths,
+                                                variant_references = references, inferred_binding_candidates = bindingEvidence,
+                                                serialized_common_buffers = commonBuffers,
+                                                compile_probe = probePath is null ? null : new { path = probePath, status = "diagnostic_unvalidated",
+                                                    inferred_texture_properties = probeTextures,
+                                                    explicit_fragment_linear_repeat_slots = run.ShaderProbeSamplers?.Where(s => s.Value == HgShaderLabProbe.SamplerOverride.LinearRepeat).Select(s => s.Key).Order().ToArray(),
+                                                    explicit_fragment_linear_repeat_u_clamp_v_slots = run.ShaderProbeSamplers?.Where(s => s.Value == HgShaderLabProbe.SamplerOverride.LinearRepeatUClampV).Select(s => s.Key).Order().ToArray(),
+                                                    explicit_fragment_linear_clamp_slots = run.ShaderProbeSamplers?.Where(s => s.Value == HgShaderLabProbe.SamplerOverride.LinearClamp).Select(s => s.Key).Order().ToArray(),
+                                                    explicit_fragment_linear_clamp_compare_slots = run.ShaderProbeSamplers?.Where(s => s.Value == HgShaderLabProbe.SamplerOverride.LinearClampCompare).Select(s => s.Key).Order().ToArray(),
+                                                    constant_buffer_slots = HgProbeConstantBuffers.Describe(program),
+                                                    translated_constant_buffer_accesses = bufferAccesses,
+                                                    partial_material_buffer_inputs = bufferInputs,
+                                                    material = probeMaterial is null ? null : new { probeMaterial.SerializedFile, probeMaterial.PathId, probeMaterial.Name } } }, OriginalJson)));
+                                        Interlocked.Increment(ref run.ShaderProgramsExtracted);
+                                    }
+                                }
+                            }
+                            if (conversion.Text is not null)
+                                decoded = run.Output.Write(basis + ".shader.txt", identity, stream =>
+                                {
+                                    using var writer = new StreamWriter(stream, new UTF8Encoding(false), leaveOpen: true);
+                                    writer.Write(conversion.Text);
+                                });
+                        }
                         else if (info.classID == (int)AS.ClassIDType.TextAsset)
                         {
                             var asset = new AS.TextAsset(reader);
@@ -485,12 +630,15 @@ internal static partial class Program
                     catch (Exception exception)
                     {
                         decodeError = exception.Message;
-                        // Unsupported material variants still have exact raw bytes; model/image decode failures fail the run.
-                        if (info.classID is (int)AS.ClassIDType.Texture2D or (int)AS.ClassIDType.Mesh) run.Fail(identity, exception);
+                        // Explicit shader indexing must fail closed; optional metadata
+                        // parsing and unsupported shader conversion remain nonfatal.
+                        if (info.classID is (int)AS.ClassIDType.Texture2D or (int)AS.ClassIDType.Mesh ||
+                            (run.KeepShaderIndex || run.ShaderProgram is not null && info.m_PathID == run.ShaderPathId) && info.classID == (int)AS.ClassIDType.Shader) run.Fail(identity, exception);
                     }
-                    bool failedDecode = decodeError is not null && info.classID is (int)AS.ClassIDType.Texture2D or (int)AS.ClassIDType.Mesh;
+                    bool failedDecode = decodeError is not null && (info.classID is (int)AS.ClassIDType.Texture2D or (int)AS.ClassIDType.Mesh ||
+                        (run.KeepShaderIndex || run.ShaderProgram is not null && info.m_PathID == run.ShaderPathId) && info.classID == (int)AS.ClassIDType.Shader);
                     // Keep structured details alongside --raw unless metadata already contains them.
-                    string? detailsPath = !run.KeepMetadata && details is not null && info.classID is (int)AS.ClassIDType.Material or (int)AS.ClassIDType.Mesh
+                    string? detailsPath = !run.KeepMetadata && details is not null && info.classID is (int)AS.ClassIDType.Material or (int)AS.ClassIDType.Mesh or (int)AS.ClassIDType.Shader
                         ? run.Output.Write(basis + "." + type + ".json", identity, stream => JsonSerializer.Serialize(stream, details, OriginalJson))
                         : null;
                     if (!run.KeepRaw && !run.KeepMetadata)
@@ -502,7 +650,7 @@ internal static partial class Program
                             source = identity, block = source.Block.ToString(), source_path = source.File.FileName, serialized_file = sf.fileName,
                             path_id = info.m_PathID, class_id = info.classID, type, name, original_path = resolved?.Path, path_source = pathKind,
                             parent_asset_path = parent, source_offset = info.byteStart, source_size = info.byteSize,
-                            output_path = decoded, details_path = detailsPath, decode_error = decodeError, raw_only_reason = rawOnlyReason,
+                            output_path = decoded, details_path = detailsPath, shader_indexes = shaderIndexes, decode_error = decodeError, raw_only_reason = rawOnlyReason,
                             texture = info.classID == (int)AS.ClassIDType.Texture2D ? details : null });
                         Interlocked.Increment(ref run.Written);
                         continue;
@@ -520,7 +668,7 @@ internal static partial class Program
                         source_offset = info.byteStart, source_size = info.byteSize, unity_version = sf.unityVersion,
                         endian = sf.reader.Endian.ToString(), serialized_format = (int)sf.header.m_Version,
                         externals = sf.m_Externals.Select(external => new { external.fileName, external.pathName, external.type, external.guid }),
-                        serialized_type = info.serializedType, raw_path = raw, output_path = decoded, decode_error = decodeError,
+                        serialized_type = info.serializedType, raw_path = raw, output_path = decoded, shader_indexes = shaderIndexes, decode_error = decodeError,
                         raw_only_reason = rawOnlyReason, details };
                     string? metadataPath = !run.KeepMetadata ? null : run.Output.Write(basis + "." + type + ".metadata.json", identity,
                         stream => JsonSerializer.Serialize(stream, metadata, OriginalJson));
@@ -528,7 +676,7 @@ internal static partial class Program
                         source = identity, block = source.Block.ToString(), source_path = source.File.FileName, serialized_file = sf.fileName,
                         path_id = info.m_PathID, class_id = info.classID, type, name, original_path = resolved?.Path, path_source = pathKind, parent_asset_path = parent,
                         source_offset = info.byteStart, source_size = info.byteSize,
-                        output_path = decoded ?? raw, raw_path = raw, metadata_path = metadataPath, details_path = detailsPath, decode_error = decodeError,
+                        output_path = decoded ?? raw, raw_path = raw, metadata_path = metadataPath, details_path = detailsPath, shader_indexes = shaderIndexes, decode_error = decodeError,
                         raw_only_reason = rawOnlyReason });
                     Interlocked.Increment(ref run.Written);
                 }
