@@ -11,6 +11,15 @@
   <p>
     <a href="README.md">English</a> | <strong>简体中文</strong>
   </p>
+  <p>
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/epigraph-en-dark.svg" />
+      <source media="(prefers-color-scheme: light)" srcset="docs/assets/epigraph-en-light.svg" />
+      <img src="docs/assets/epigraph-en-light.svg" alt="You can clearly identify different lines and symbols. Every piece of data converges in your gaze. — Endfield Industries" width="560" />
+    </picture>
+    <br />
+    <sub>“您能清晰地辨别诸多线条与符号，信息在您的目光中收敛。” —— 终末地工业</sub>
+  </p>
 </div>
 
 ---
