@@ -15,7 +15,7 @@
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="docs/assets/epigraph-en-dark.svg" />
       <source media="(prefers-color-scheme: light)" srcset="docs/assets/epigraph-en-light.svg" />
-      <img src="docs/assets/epigraph-en-light.svg" alt="You can clearly identify different lines and symbols. Every piece of data converges in your gaze. — Endfield Industries" width="560" />
+      <img src="docs/assets/epigraph-en-light.svg" alt="You can clearly identify different lines and symbols. Every piece of data converges in your gaze. — Endfield Industries" width="720" />
     </picture>
     <br />
     <sub>“You can clearly identify different lines and symbols. Every piece of data converges in your gaze.” — Endfield Industries</sub>
