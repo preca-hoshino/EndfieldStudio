@@ -1,207 +1,110 @@
-# EndfieldStudio
+<div align="center">
+  <img src="docs/assets/endfield-icon.png" alt="EndfieldStudio Logo" width="144" height="144" />
+  <h1>EndfieldStudio</h1>
+  <p>Unity asset extraction tool with VFS decryption, UnityFS deobfuscation, and media decoding</p>
+  <p>
+    <img src="https://img.shields.io/badge/.NET_9-18181B?style=flat-square&logo=dotnet&logoColor=512BD4" alt=".NET 9" />
+    <img src="https://img.shields.io/badge/C%23-18181B?style=flat-square" alt="C#" />
+    <img src="https://img.shields.io/badge/UnityFS-18181B?style=flat-square&logo=unity&logoColor=white" alt="UnityFS" />
+    <img src="https://img.shields.io/badge/Linux_%7C_Windows_x64-18181B?style=flat-square" alt="Linux | Windows x64" />
+  </p>
+  <p>
+    <strong>English</strong> | <a href="README.zh-CN.md">简体中文</a>
+  </p>
+</div>
 
-Unity game asset extraction tool with VFS container decryption + UnityFS deobfuscation + asset decoding pipeline.
+---
 
-Built on top of [Escartem/AnimeStudio](https://github.com/Escartem/AnimeStudio), adds outer VFS container decryption (ported from [fluffy-dumper](https://github.com/Escartem/fluffy-dumper)) and an end-to-end resource extraction pipeline.
+Built on [Escartem/AnimeStudio](https://github.com/Escartem/AnimeStudio), with outer VFS decryption ported from [fluffy-dumper](https://github.com/Escartem/fluffy-dumper) and a CLI extraction pipeline (`endfield-dump`).
 
 ## Origin
 
-| Module                                       | Source                                                                             | Description                                                                                |
-| -------------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| AnimeStudio core                             | [Escartem/AnimeStudio](https://github.com/Escartem/AnimeStudio)                    | Unity asset parsing, VFSAES deobfuscation, Texture2D decoding                              |
-| `AnimeStudio.Endfield` library               | Ported from [fluffy-dumper](https://github.com/Escartem/fluffy-dumper) (Rust → C#) | Outer VFS container decryption: ChaCha20, CRC32, .blc/.chk parsing, SparkBuffer, AKPK, USM |
-| `AnimeStudio.Endfield.Cli` (`endfield-dump`) | Original                                                                           | CLI tool wiring Stage 1 + 2 + 3 pipeline                                                   |
+| Module                                       | Source                                                                             | Role                                                                                          |
+| -------------------------------------------- | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| AnimeStudio core                             | [Escartem/AnimeStudio](https://github.com/Escartem/AnimeStudio)                    | Unity asset parsing, VFSAES deobfuscation, Texture2D decoding                                 |
+| `AnimeStudio.Endfield`                       | Ported from [fluffy-dumper](https://github.com/Escartem/fluffy-dumper) (Rust → C#) | Outer VFS decryption: ChaCha20, CRC32, `.blc`/`.chk`, SparkBuffer, AKPK, USM                  |
+| `AnimeStudio.Endfield.Cli` (`endfield-dump`) | Original                                                                           | CLI orchestrating Stage 1 + 2 + 3 and the `model` / `vfx` / `scene` / `audio` / `video` tools |
 
 ## Features
 
-### Asset extraction
-
-- **Stage 1**: Outer VFS container decryption (ChaCha20 → .blc/.chk → file stream)
-- **Stage 2**: Inner UnityFS deobfuscation (VFSAES + LZ4Inv)
-- **Stage 3**: Asset decoding (Texture2D → PNG/BMP/TGA)
-- **Image classification** (`--classify`): auto-categorize into 51 subdirs (character/ui/icon/equipment/...)
-- **Material filtering** (`--exclude-material`): skip PBR slot textures (T\_ prefixed)
-- **Name-based export**: Regex-match asset names
-- **Original-path export** (`original`): Resolve source paths from VFS, AssetBundle containers, and BundleManifest; decode textures, meshes, and text assets with a JSONL index
-- **Lean output by default**: PNG / OBJ / bytes plus Material/Mesh JSON details; raw objects, per-object metadata, and embedded resource streams are opt-in
-
-### Table / Data
-
-- **SparkBuffer → JSON**: Decode binary Table blocks (E1 pipeline), byte-identical to fluffy-dumper output
-
-### Lua
-
-- **XXTEA + base64**: Auto-decrypt Lua scripts in Lua block
-
-### Audio
-
-- **AKPK extraction**: Wwise .pck container → individual WEM streams with `AudioDialog` path mapping
-- **WEM → WAV** (via vgmstream-cli, stream copy from PCM)
-- **WEM → MP3** (vgmstream stdout → ffmpeg libmp3lame pipe, no intermediate WAV on disk)
-- **MP3 quality control**: CBR (`--mp3-bitrate`) or VBR preset (`--mp3-quality best|high|medium|low|minimum|0-9`)
-- **Multi-language**: chinese / english / japanese / korean / all
-- **Mapped-path filtering**: Skip unmapped entries or select operator paths before reading/decoding media; preserve Wwise PLUG containers separately during unfiltered exports
-
-### Video
-
-- **USM demuxer** (native C#, ported from fluffy-dumper Rust): CRI USM → MPEG-2 video + HCA/ADX/AIX audio
-- **USM → MP4** (via ffmpeg stream copy, no re-encoding)
-
-### Performance / Reliability
-
-- **Memory-safe**: Chunk-batched processing + memory budget cap + LOH compaction GC, handles 250k+ bundles without OOM
-- **Channel pipeline**: Stage 1 serial decryption → bounded channel backpressure → N-thread parallel Stage 2+3
-- **Concurrent-safe filename atomic claiming**: prevents same-named texture overwrites across bundles
-- **Bounds-checked binary parsing**: hardened against malicious / corrupted data (OOB reads, OOM from untrusted counts)
-- **VFS index compatibility**: Supports codeVersion 4 and game 1.6.x codeVersion 5 indexes with 8-byte chunk/file tags
+* **VFS & Asset Pipeline (`extract`, `original`)**: ChaCha20 outer VFS decryption (`.blc`/`.chk`, codeVersion 4 & 5) → UnityFS (VFSAES + LZ4Inv) → `Texture2D` (PNG/BMP/TGA), `Mesh` (OBJ), `TextAsset` (bytes), and `Material`/`Mesh`/`Shader` JSON sidecars. Supports 51-category sorting (`--classify`), PBR texture filtering (`--exclude-material`), regex matching, and `_index.jsonl` output.
+* **3D Models, VFX & Scenes (`model`, `vfx`, `scene`)**: Rigged character FBX + ACL bone/morph animations ([Character Export](docs/character-export.md)), VFX prefabs/curves/meshes ([VFX Export](docs/vfx-export.md)), and streamed PC static LOD0 FBX scenes ([Scene Export](docs/scene-export.md)).
+* **Tables & Lua (`dump`)**: SparkBuffer binary tables → JSON (byte-identical to `fluffy-dumper`) and XXTEA + base64 Lua decryption.
+* **Audio (`audio`)**: Wwise AKPK `.pck` → WEM / WAV (`vgmstream-cli`) / MP3 (`vgmstream` stdout → `ffmpeg libmp3lame` pipe, without intermediate WAV files on disk), `AudioDialog` path mapping, language selection, hotfix layering, and `PLUG` preservation.
+* **Video (`video`)**: Native C# CRI USM demuxer (MPEG-2 + HCA/ADX/AIX) → MP4 via `ffmpeg -c copy` (no re-encoding).
+* **Throughput & Memory**: Bounded `Channel` backpressure (serial Stage 1 → N-thread Stage 2+3), chunk batching, memory budget cap, LOH compaction GC (250k+ bundles without OOM), atomic filename claiming, and bounds-checked binary parsing. Benchmarks: [docs/performance.md](docs/performance.md).
 
 ## Architecture
 
-```
-┌─────────────── single-process dotnet ───────────────┐
-│  Stage 1: Outer VFS (AnimeStudio.Endfield)          │
-│      ChaCha20 → .blc/.chk → file stream              │
-│        ↓ Channel<BundleEntry> (backpressure)         │
-│  Stage 2: Inner UnityFS (AnimeStudio)                │
-│      VFSAES + LZ4Inv → UnityFS                       │
-│        ↓                                             │
-│  Stage 3: Asset decode (Texture2D/Sprite)            │
-│      Texture2DDecoder → ImageSharp → PNG             │
-└─────────────────────────────────────────────────────┘
-
-For audio:                          For video:
-WEM → vgmstream-cli → WAV          USM → C# demuxer → MPEG-2 + HCA
-              ↓ stdout pipe                       ↓ /dev/shm temp files
-        ffmpeg libmp3lame                  ffmpeg -c copy
-              ↓                                   ↓
-            .mp3                                .mp4
+```mermaid
+flowchart LR
+    VFS[("StreamingAssets / VFS")] --> S1["Stage 1: Outer VFS<br/>(AnimeStudio.Endfield · ChaCha20)"]
+    S1 -->|"Channel (backpressure)"| S2["Stage 2: Inner UnityFS<br/>(AnimeStudio · VFSAES + LZ4Inv)"]
+    S2 --> S3["Stage 3: Asset Decode<br/>(PNG / OBJ / FBX / VFX / Scene)"]
+    S1 --> Data["SparkBuffer / XXTEA<br/>(Table JSON · Lua)"]
+    S1 --> Audio["AKPK + AudioDialog<br/>(vgmstream-cli → ffmpeg → MP3)"]
+    S1 --> Video["C# USM Demuxer<br/>(ffmpeg -c copy → MP4)"]
 ```
 
-### Project Structure
+## Repository Structure
 
-```
+```text
 EndfieldStudio/
-├── AnimeStudio.Endfield/              ← Outer VFS decryption library (ported from fluffy-dumper)
-│   ├── Keys.cs                        ChaCha20 / XXTEA / UnityHashSecret keys
-│   ├── BlockType.cs                   25 BlockType enum
-│   ├── BlockHashes.cs                 25 VFS directory hashes
-│   ├── ChaCha20.cs                    ChaCha20 streaming cipher
-│   ├── VfsParser.cs                   .blc metadata parsing + CRC32
-│   ├── VfsLoader.cs                   .chk streaming extraction
-│   ├── Xxtea.cs                       XXTEA decryption
+├── AnimeStudio.Endfield/              # Outer VFS decryption, SparkBuffer, Lua, AKPK, USM
+│   ├── Keys.cs                        # ChaCha20 / XXTEA / UnityHashSecret keys
+│   ├── BlockType.cs                   # 25 BlockType enum
+│   ├── BlockHashes.cs                 # 25 VFS directory hashes
+│   ├── ChaCha20.cs                    # ChaCha20 stream cipher
+│   ├── VfsParser.cs                   # .blc metadata + CRC32
+│   ├── VfsLoader.cs                   # .chk streaming reader
+│   ├── Xxtea.cs                       # XXTEA decryption
 │   └── Processors/
-│       ├── LuaProcessor.cs            Lua base64 + XXTEA
-│       ├── SparkBuffer.cs             Binary Table → JSON (full parser)
-│       ├── AkpkCrypto.cs              AKPK ChaCha20 obfuscation
-│       ├── AkpkPackage.cs             Wwise PCK container parser
-│       ├── AudioMap.cs                AudioDialog.bytes → WEM path mapping
-│       └── UsmDemuxer.cs              CRI USM container demuxer
-│
-├── AnimeStudio.Endfield.Cli/          ← CLI tool (endfield-dump)
-│   ├── Program.cs                     list / dump / inspect / extract / audio / video
-│   ├── Program.Audio.cs               Audio selection and media output
-│   ├── Program.Original.cs            Original-path export and object decoding
-│   ├── Program.Original.Resources.cs  Embedded streams with media range redaction
-│   └── OriginalAssetManifest.cs       BundleManifest source-path mapping
-│
-├── AnimeStudio.Endfield.Tests/        ← Executable regression suite
-│
-├── AnimeStudio/                       ← Original AnimeStudio (Unity asset parsing)
-│   └── AnimeStudio.csproj             + Kyaru.Texture2DDecoder.Linux 0.2.0
-│
-├── AnimeStudio.GUI/                   ← Original GUI (WPF)
-└── AnimeStudio.CLI/                   ← Original CLI
+│       ├── LuaProcessor.cs            # Lua base64 + XXTEA
+│       ├── SparkBuffer.cs             # Binary Table → JSON
+│       ├── AkpkCrypto.cs              # AKPK ChaCha20 deobfuscation
+│       ├── AkpkPackage.cs             # Wwise PCK parser
+│       ├── AudioMap.cs                # AudioDialog.bytes → WEM path map
+│       └── UsmDemuxer.cs              # CRI USM demuxer
+├── AnimeStudio.Endfield.Cli/          # CLI tool (endfield-dump)
+│   ├── Program.cs                     # list / dump / inspect / extract / audio / video / model / vfx / scene
+│   ├── Program.Audio.cs               # Audio filtering & media output
+│   ├── Program.Original.cs            # Original-path export & decoding
+│   ├── Program.Original.Resources.cs  # Embedded streams & media range redaction
+│   └── OriginalAssetManifest.cs       # BundleManifest path mapping
+├── AnimeStudio.Endfield.Tests/        # Regression test runner
+├── AnimeStudio/                       # Upstream AnimeStudio + Kyaru.Texture2DDecoder
+├── AnimeStudio.GUI/                   # Upstream WPF GUI
+├── AnimeStudio.CLI/                   # Upstream CLI
+└── docs/                              # Benchmarks, validation, and export guides
 ```
 
 ## Quick Start
 
 ### Prerequisites
 
-- .NET 9 SDK
-- Linux x64 or Windows x64 (Texture2D decoding via `Kyaru.Texture2DDecoder` NuGet, auto-selects platform native lib)
-- For audio (WAV/MP3): `vgmstream-cli` — see below
-- For MP3 audio / MP4 video: `ffmpeg` (any version with libmp3lame; auto-detected from PATH)
-
-### Installing vgmstream-cli (for audio extraction)
-
-Audio extraction (WAV/MP3) requires `vgmstream-cli`. Three options:
-
-**Option A: From fluffy-dumper (recommended, known-working version)**
-
-```bash
-git clone https://github.com/Escartem/fluffy-dumper.git
-cd fluffy-dumper
-# Build per fluffy-dumper README, then:
-# Linux:   vgmstream-cli at fluffy-dumper/vgmstream/bin/linux/vgmstream-cli
-# Windows: vgmstream-cli at fluffy-dumper\vgmstream\bin\windows\vgmstream-cli.exe
-```
-
-Place the `fluffy-dumper/` directory next to the `EndfieldStudio/` directory (auto-detected), or pass explicitly:
-
-```bash
-# Linux
-endfield-dump audio --vfs ./StreamingAssets --out ./audio \
-    --vgmstream ./fluffy-dumper/vgmstream/bin/linux/vgmstream-cli \
-    --language chinese --format mp3 --threads 16
-```
-
-```powershell
-# Windows
-dotnet endfield-dump.dll audio --vfs .\StreamingAssets --out .\audio `
-    --vgmstream .\fluffy-dumper\vgmstream\bin\windows\vgmstream-cli.exe `
-    --language chinese --format mp3 --threads 16
-```
-
-**Option B: System install**
-
-```bash
-# Ubuntu/Debian
-sudo apt install vgmstream  # may be older version
-# Or build from source: https://vgmstream.org/
-```
-
-```powershell
-# Windows: Download from https://vgmstream.org/ and add to PATH
-# Or: winget install vgmstream
-```
-
-After installing, `vgmstream-cli` is auto-detected from PATH, so no `--vgmstream` flag is needed:
-
-```bash
-endfield-dump audio --vfs ./StreamingAssets --out ./audio \
-    --language chinese --format wav --threads 16
-```
-
-**Option C: Skip audio decoding**
-
-```bash
-# Output raw .wem files (no vgmstream needed)
-endfield-dump audio --vfs ./StreamingAssets --out ./audio \
-    --language chinese --format wem --threads 16
-```
+* **.NET 9 SDK** (Linux x64 or Windows x64; `Kyaru.Texture2DDecoder` selects the platform native library automatically)
+* **`vgmstream-cli`** (only for WAV/MP3 audio; see [Installing `vgmstream-cli`](#installing-vgmstream-cli))
+* **`ffmpeg`** (only for MP3 audio / MP4 video; auto-detected from `PATH`)
 
 ### Build
 
-**Linux:**
-
 ```bash
+# Linux
 cd EndfieldStudio
 dotnet build AnimeStudio.Endfield.Cli/AnimeStudio.Endfield.Cli.csproj -c Release
 # Output: AnimeStudio.Endfield.Cli/bin/Release/net9.0/endfield-dump.dll
 ```
 
-**Windows (PowerShell):**
-
 ```powershell
+# Windows
 cd EndfieldStudio
 dotnet build AnimeStudio.Endfield.Cli\AnimeStudio.Endfield.Cli.csproj -c Release
 # Output: AnimeStudio.Endfield.Cli\bin\Release\net9.0\endfield-dump.dll
 ```
 
-`endfield-dump` targets .NET 9. The original Windows GUI and CLI retain both
-`net8.0-windows` and `net9.0-windows` targets used by `build.ps1`.
+`endfield-dump` targets .NET 9. The upstream GUI and CLI retain `net8.0-windows` and `net9.0-windows` targets for `build.ps1`.
 
-### Install as global command
+### Global Command (Optional)
 
 **Linux:**
 
@@ -209,7 +112,7 @@ dotnet build AnimeStudio.Endfield.Cli\AnimeStudio.Endfield.Cli.csproj -c Release
 ./install.sh
 ```
 
-Or manually:
+Or create `~/.local/bin/endfield-dump` manually:
 
 ```bash
 cat > ~/.local/bin/endfield-dump << 'EOF'
@@ -219,255 +122,81 @@ EOF
 chmod +x ~/.local/bin/endfield-dump
 ```
 
-**Windows (PowerShell, as Admin):**
+**Windows (Admin PowerShell):**
 
 ```powershell
-# Create a wrapper batch file in a PATH directory
 @'
 @echo off
 dotnet "C:\path\to\EndfieldStudio\AnimeStudio.Endfield.Cli\bin\Release\net9.0\endfield-dump.dll" %*
 '@ | Set-Content "$env:ProgramFiles\endfield-dump\endfield-dump.cmd"
 ```
 
-Or add the DLL directory to PATH and run directly:
+Alternatively, add the build output directory to `PATH` and invoke `dotnet endfield-dump.dll`:
 
 ```powershell
 $env:PATH += ";C:\path\to\EndfieldStudio\AnimeStudio.Endfield.Cli\bin\Release\net9.0"
 dotnet endfield-dump.dll extract --vfs .\StreamingAssets --out .\out --exclude-material --classify --threads 16
 ```
 
-## Usage
+### Installing `vgmstream-cli`
 
-> **Linux** examples use `endfield-dump` (if installed) or `dotnet endfield-dump.dll`.
-> **Windows** examples use `dotnet endfield-dump.dll` (adjust path as needed).
+WAV/MP3 decoding requires `vgmstream-cli`:
 
-`--vfs` takes the directory containing `VFS/`, usually
-`<game>/Endfield_Data/StreamingAssets`, rather than the game installation root.
+1. **From `fluffy-dumper` (recommended)**:
 
-### List all BlockTypes
+   ```bash
+   git clone https://github.com/Escartem/fluffy-dumper.git
+   # Build per fluffy-dumper's README:
+   # Linux:   fluffy-dumper/vgmstream/bin/linux/vgmstream-cli
+   # Windows: fluffy-dumper\vgmstream\bin\windows\vgmstream-cli.exe
+   ```
+
+   Place `fluffy-dumper/` alongside `EndfieldStudio/` for automatic detection, or specify `--vgmstream <path>`:
+
+   ```bash
+   endfield-dump audio --vfs ./StreamingAssets --out ./audio \
+       --vgmstream ./fluffy-dumper/vgmstream/bin/linux/vgmstream-cli \
+       --language chinese --format mp3 --threads 16
+   ```
+
+2. **System package**: `sudo apt install vgmstream` (Ubuntu/Debian, may be an older version), `winget install vgmstream` (Windows), or build from [vgmstream.org](https://vgmstream.org/) and add to `PATH`. Once on `PATH`, `--vgmstream` is unnecessary.
+
+3. **Skip decoding**: Use `--format wem` to export raw `.wem` files without `vgmstream-cli`.
+
+## Usage & CLI Reference
+
+> On Windows without a global wrapper, replace `endfield-dump` with `dotnet endfield-dump.dll`.
+> `--vfs` expects the directory containing `VFS/` (typically `<game>/Endfield_Data/StreamingAssets`), not the game installation root.
+
+| Asset Type / Task                                                             | Command    | Summary                                                                                          |
+| ----------------------------------------------------------------------------- | ---------- | ------------------------------------------------------------------------------------------------ |
+| [Images & Textures](#1-images--textures-extract)                              | `extract`  | Stage 1 + 2 + 3 full pipeline, regex-export images (PNG / BMP / TGA)                             |
+| [3D Models, Animations, VFX & Scenes](#2-3d-models-animations-vfx--scenes-model--vfx--scene) | `model`    | [Export rigged character FBX](docs/character-export.md), ACL animations, PNGs, and material maps |
+| [3D Models, Animations, VFX & Scenes](#2-3d-models-animations-vfx--scenes-model--vfx--scene) | `vfx`      | [Archive VFX prefabs](docs/vfx-export.md), curves, material slots, PNGs, and OBJ meshes          |
+| [3D Models, Animations, VFX & Scenes](#2-3d-models-animations-vfx--scenes-model--vfx--scene) | `scene`    | [Export streamed PC scenes](docs/scene-export.md) (static LOD0 FBX + material/PNG sidecars)      |
+| [Audio](#3-audio-audio)                                                       | `audio`    | Extract Wwise audio (WEM / WAV / MP3) with `AudioDialog` mapping                                 |
+| [Video](#4-video-video)                                                       | `video`    | Extract videos (USM / MP4) via native demuxer + `ffmpeg`                                         |
+| [Tables & Lua Scripts](#5-tables--lua-scripts-dump)                           | `dump`     | Stage 1 decrypt to disk (Lua auto-decrypted, Table→JSON, USM/others raw)                         |
+| [Original-Path Non-Media Assets](#6-original-path-non-media-assets-original)  | `original` | Export non-media assets under source paths with `_index.jsonl`                                   |
+| [VFS Index & Bundle Inspection](#7-vfs-index--bundle-inspection-list--inspect) | `list`     | List BlockTypes with chunk/file counts (`--list-files` / `--json`)                               |
+| [VFS Index & Bundle Inspection](#7-vfs-index--bundle-inspection-list--inspect) | `inspect`  | Inspect bundle internal object distribution and export matching manifest                         |
+
+---
+
+### 1. Images & Textures (`extract`)
 
 ```bash
-# Linux
-endfield-dump list --vfs ./StreamingAssets
-```
-
-```powershell
-# Windows
-dotnet endfield-dump.dll list --vfs .\StreamingAssets
-```
-
-For machine-readable file/chunk metadata:
-
-```bash
-endfield-dump list --vfs ./StreamingAssets --block Bundle --json > bundle-index.json
-```
-
-`list --json` reads block indexes only and emits schema 1 JSON in stable order,
-without version numbers or encrypted headers. All selected blocks must exist;
-specify `--block` to avoid requesting absent optional blocks. `--json` and
-`--list-files` cannot be combined.
-
-### Extract character art (with classification)
-
-```bash
-# Linux
+# Categorize into 51 subdirs and skip T_* PBR material textures
 endfield-dump extract \
-    --vfs ./StreamingAssets \
-    --out ./out \
-    --exclude-material \
-    --classify \
-    --threads 16 \
-    --format png \
-    --png-compression fast \
-    --max-memory-gb 64
-```
+    --vfs ./StreamingAssets --out ./out \
+    --exclude-material --classify --threads 16 \
+    --format png --png-compression fast --max-memory-gb 64
 
-```powershell
-# Windows
-dotnet endfield-dump.dll extract `
-    --vfs .\StreamingAssets `
-    --out .\out `
-    --exclude-material `
-    --classify `
-    --threads 16 `
-    --format png `
-    --png-compression fast `
-    --max-memory-gb 64
-```
-
-`--classify` organizes output into category subdirs (character/ui/icon/equipment/...); `--exclude-material` skips T\_ prefixed PBR material textures.
-
-### Extract specific texture pattern
-
-```bash
+# Match specific asset names by regex
 endfield-dump extract \
-    --vfs ./StreamingAssets \
-    --out ./out \
-    --asset-name '^pic_\d+_chr_\d+_[a-z]+$' \
-    --threads 16 \
-    --format png
+    --vfs ./StreamingAssets --out ./out \
+    --asset-name '^pic_\d+_chr_\d+_[a-z]+$' --threads 16 --format png
 ```
-
-### Export assets under original paths
-
-```bash
-# Small sample: the first two Bundle sources in source-path order.
-endfield-dump original --vfs ./StreamingAssets --out ./original-sample \
-    --block Bundle --limit 2 --threads 1
-
-# Full selection of available supported blocks, using lean output.
-endfield-dump original --vfs ./StreamingAssets --out ./original --threads 4
-
-# Export one exact source and add its serialized object bytes.
-endfield-dump original --vfs ./StreamingAssets --out ./original-raw \
-    --source Bundle/Data/Bundles/Windows/main/3b7bfa16963dba2ba14f1976.ab --raw
-```
-
-Bundle names vary by game version; use `list --list-files` or `list --json` to
-find sources available in your installation. Repeat `--source` for more than one
-exact `Block/source_path` identity. Identities are case-sensitive.
-
-For Unity bundles, Texture2D becomes PNG, renderable Mesh becomes OBJ, and
-TextAsset becomes bytes. The converted extension is appended to the source path
-(for example, `texture.tga.png`). Material texture slots and Mesh auxiliary data,
-including skin/bind-pose fields, are written to `.Material.json` / `.Mesh.json`.
-Shader objects additionally get `.Shader.json` with parsed properties, keywords,
-LOD/chunk information and conversion status. Where supported, `.shader.txt` is
-converter output for analysis, **not** a valid original shader source. Streamed
-or unsupported shader data remains unresolved; use `--raw` to preserve exact
-serialized object bytes. See [VFX export](docs/vfx-export.md) for the tested
-Endfield shader limitation.
-
-Subassets use `.subassets/<Type>/...`; objects without a resolved path use
-`_unmapped/...`. Other supported VFS files retain their source paths, and only
-`.lua` files receive Lua decryption/normalization.
-
-Each processed object is recorded in `_index.jsonl`. Object rows include the source bundle,
-serialized file, path ID, class ID, source offset/size, output paths, and status.
-`source_offset` is within the decompressed serialized file, not the outer bundle
-or chunk. `indexed` means the object has no separate decoded file. Valid empty
-textures and non-renderable mesh representations may be `raw_only`; this status
-does not imply a `.raw` file was written. Failures are recorded as `decode_error`
-or `error`, and make the run return a nonzero exit code.
-
-| Mode | Additional output | Material/Mesh details |
-| ---- | ----------------- | --------------------- |
-| Default | Decoded files and `_index.jsonl` | Separate `.Material.json` / `.Mesh.json` / `.Shader.json`, linked by `details_path` |
-| `--raw` | Exact serialized `.raw` objects | Same details JSON as default, still linked by `details_path` |
-| `--metadata` | Per-object `.metadata.json` | Stored in metadata's `details` field |
-| `--resources` | Embedded streams under `_resources/`, with resource metadata | Same as default unless `--metadata` is also set |
-| `--full` | Raw objects, metadata, and resource streams | Stored in metadata's `details` field |
-
-Flags can be combined. Shared resource streams preserve non-media bytes and
-offsets; known audio/video ranges are zero-filled and described in resource
-metadata. Audio/video blocks, media objects, and classified Table/JsonData blocks
-are excluded from `original`; use their dedicated commands.
-
-Each run replaces `_index.jsonl` and leaves previously exported files in place.
-Use a fresh output directory for a different selection or option combination.
-
-### Dump Table (SparkBuffer → JSON)
-
-```bash
-endfield-dump dump --vfs ./StreamingAssets --out ./out --block Table
-# Output: ./out/Table/<TableName>.json (629 JSON files)
-```
-
-### Dump Lua (auto-decrypted)
-
-```bash
-endfield-dump dump --vfs ./StreamingAssets --out ./out --block Lua
-```
-
-### Extract audio (WEM / WAV / MP3)
-
-```bash
-# Just WEM (fastest, ~6s for Chinese voice, 1.2 GB)
-endfield-dump audio --vfs ./StreamingAssets --out ./audio \
-    --language chinese --format wem --block voice --threads 16
-
-# WAV (PCM 16-bit, ~23s, 12 GB)
-endfield-dump audio --vfs ./StreamingAssets --out ./audio \
-    --language chinese --format wav --block voice --threads 16
-
-# MP3 high quality VBR (~3min, ~2.7 GB)
-endfield-dump audio --vfs ./StreamingAssets --out ./audio \
-    --language chinese --format mp3 --mp3-quality high --block voice --threads 16
-
-# All languages, all audio blocks (music + sfx + voice + audit)
-endfield-dump audio --vfs ./StreamingAssets --out ./audio \
-    --language all --format mp3 --block all --threads 16
-```
-
-Output paths come from `AudioDialog.bytes` mapping (e.g. `voice/chinese/v1d1/characters/chr_0027_tangtang/chr_xxx_combat.mp3`); unmapped WEMs go to `unmapped/<id>.{wem,wav,mp3}`.
-
-```bash
-# Only media with a resolved AudioDialog path.
-endfield-dump audio --vfs ./StreamingAssets --out ./named-audio \
-    --language chinese --format wem --skip-unmapped
-
-# Filter mapped operator paths before reading or decoding their WEM payloads.
-endfield-dump audio --vfs ./StreamingAssets --out ./operator-audio \
-    --language chinese --block voice --operator-only --format wem
-
-# Use an explicit hot-update layer, with the base installation as map fallback.
-endfield-dump audio --vfs ./Endfield_HotUpdate/Endfield_Data/StreamingAssets \
-    --base-vfs ./Endfield/Endfield_Data/StreamingAssets --out ./hotfix-audio \
-    --language chinese --block hotfixaudio --skip-unmapped
-```
-
-`--audio-filter <regex>` matches resolved paths case-insensitively and also skips
-unmapped entries. `--operator-only` uses the `Characters/chr_\d+` pattern.
-Valid PLUG plugin containers are preserved byte-for-byte as
-`plugins/<Block>/<PCK basename>/<id>.plug` during unfiltered exports; path filters
-and `--skip-unmapped` exclude them instead of passing them to an audio decoder.
-
-`nonvoice` selects Audio, InitialAudio, AuditAudio, and HotfixAudio; HotfixAudio can
-still contain voice content. `hotfixaudio` selects the requested language blocks
-plus HotfixAudio. A sibling `<game>_HotUpdate` directory is auto-detected when
-starting from the base game without `--base-vfs`. An explicit `--base-vfs` only
-supplies AudioDialog when it is absent in the primary layer; it does not merge
-audio packages across layers.
-
-### Convert videos (USM → MP4)
-
-```bash
-# All video blocks (Video + AuditVideo), 464 USMs → 464 MP4s, ~23s
-endfield-dump video --vfs ./StreamingAssets --out ./video \
-    --format mp4 --block all --threads 16
-```
-
-ffmpeg stream copy preserves original MPEG-2 video + HCA/ADX audio; no re-encoding.
-
-### Inspect resource distribution
-
-```bash
-endfield-dump inspect --vfs ./StreamingAssets --limit 50
-
-# Skip the ten largest bundles and record matching objects/references as JSON.
-endfield-dump inspect --vfs ./StreamingAssets --skip 10 --limit 2 \
-    --names 'M_ui_.*' --manifest ./inspect-matches.json
-```
-
-`inspect` sorts candidates by descending file size before applying `--skip` and
-`--limit` (defaults: 0 and 1). `--names` is a case-sensitive regex. The manifest
-is a JSON array of matching named objects, container paths, and material
-references; use `--names` with `--manifest` to collect matches.
-
-## Command Reference
-
-| Command   | Description                                                                      |
-| --------- | -------------------------------------------------------------------------------- |
-| `list`    | List all BlockTypes with chunk/file counts                                       |
-| `dump`    | Stage 1 decrypt to disk (Lua auto post-processed, Table→JSON, USM→raw, rest raw) |
-| `inspect` | Parse bundle internal object type distribution (for research)                    |
-| `extract` | Stage 1 + 2 + 3 full pipeline, regex-export images                               |
-| `original` | Export supported non-media assets under source paths, with a JSONL index       |
-| `vfx`     | [Archive visual effects](docs/vfx-export.md) with prefab settings, curves, material slots, PNGs and OBJ meshes |
-| `audio`   | Extract Wwise audio (WEM / WAV / MP3) with AudioDialog path mapping              |
-| `video`   | Extract videos (USM / MP4) via native demuxer + ffmpeg                           |
-
-### extract Options
 
 | Option                  | Default                | Description                            |
 | ----------------------- | ---------------------- | -------------------------------------- |
@@ -483,50 +212,113 @@ references; use `--names` with `--manifest` to collect matches.
 | `--format <f>`          | png                    | Output format: png / bmp / tga         |
 | `--png-compression <c>` | fast                   | PNG compression: none / fast / default |
 | `--max-memory-gb N`     | 64                     | Memory budget cap (GB)                 |
-| `--exclude-material`    | false                  | Skip T\_ prefix PBR slot textures      |
+| `--exclude-material`    | false                  | Skip `T_` prefix PBR slot textures     |
 | `--classify`            | false                  | Auto-categorize images into 51 subdirs |
 | `--scratch <dir>`       | /dev/shm/efend-bundles | Intermediate scratch directory         |
 | `--keep-bundles`        | false                  | Keep intermediate bundle files (debug) |
 | `--no-chunk-batching`   | false                  | Disable per-chunk batching (debug)     |
 
-### original Options
+---
 
-| Option | Default | Description |
-| ------ | ------- | ----------- |
-| `--vfs <path>` | required | StreamingAssets directory |
-| `--out <dir>` | required | Output directory; `_index.jsonl` is replaced each run |
-| `--block <type>` | all supported, present blocks | Repeatable; an explicitly requested missing block is an error |
-| `--source <Block/source_path>` | none | Repeatable exact source identity; cannot combine with `--bundle-name` or `--limit` |
-| `--bundle-name <regex>` | none | Case-insensitive source-path filter; requires explicit Bundle and/or InitialBundle blocks |
-| `--limit N` | all | Positive source count in identity order; requires explicit Bundle and/or InitialBundle blocks |
-| `--threads N` | min(CPU, 4) | Stage 1 workers; further reduced according to the memory setting |
-| `--max-memory-gb N` | 4 | 0.25-128 GiB setting for worker/parser budgets; not a hard process RSS limit |
-| `--scratch <dir>` | system temporary directory | Parent of a unique temporary export directory |
-| `--raw` | false | Add serialized object bytes while retaining decoded output and details |
-| `--metadata` | false | Add per-object metadata; Material/Mesh details move into metadata |
-| `--resources` | false | Add embedded resource streams and their metadata, with media range redaction |
-| `--full` | false | Enable `--raw`, `--metadata`, and `--resources` together |
+### 2. 3D Models, Animations, VFX & Scenes (`model` / `vfx` / `scene`)
 
-### audio Options
+```bash
+# Rigged character FBX + decoded ACL animations + PNG textures (Windows x64)
+endfield-dump model --vfs ./StreamingAssets --out ./models --asset-path '<regex>'
 
-| Option                 | Default  | Description                                     |
-| ---------------------- | -------- | ----------------------------------------------- |
-| `--vfs <path>`         | required | StreamingAssets directory                       |
-| `--out <dir>`          | required | Output directory                                |
-| `--language <l>`       | all      | chinese / english / japanese / korean / all     |
-| `--format <f>`         | wem      | wem / wav / mp3 (wav/mp3 require vgmstream-cli) |
-| `--block <b>`          | all      | all / audio / initialaudio / auditaudio / voice / hotfixaudio / nonvoice |
-| `--vgmstream <path>`   | auto     | Path to vgmstream-cli (auto-detected)           |
-| `--ffmpeg <path>`      | auto     | Path to ffmpeg (auto-detected, for MP3)         |
-| `--mp3-bitrate <kbps>` | 192      | CBR mode bitrate (8-320)                        |
-| `--mp3-quality <q>`    | none     | VBR mode: best/high/medium/low/minimum or 0-9   |
-| `--threads N`          | CPU      | Parallel decode threads                         |
-| `--skip-unmapped`      | false    | Only export resolved AudioDialog paths; skip PLUG |
-| `--audio-filter <regex>` | none  | Filter mapped paths case-insensitively; skip unmapped entries and PLUG |
-| `--operator-only`      | false    | Shorthand path filter for `Characters/chr_\d+` |
-| `--base-vfs <path>`    | none     | Base StreamingAssets fallback for a missing AudioDialog table |
+# VFX prefabs, particle settings, curves, material slots, PNGs, and OBJ meshes
+endfield-dump vfx --vfs ./StreamingAssets --out ./vfx --asset-path '<regex>'
 
-### video Options
+# Streamed PC static LOD0 scene FBX (Windows x64)
+endfield-dump scene --vfs ./StreamingAssets --out ./scenes --scene-id <pc_streaming_id>
+```
+
+Available CLI flags:
+
+```text
+endfield-dump model --vfs <streaming_assets_path> --out <dir> --asset-path <regex>
+                    [--root-name <regex>] [--model-path <regex>] [--list] [--threads N]
+                    [--base-vfs <fallback_streaming_assets>] [--split-animations]
+                    [--no-animations] [--animation-name <regex>]
+                    [--animation-rules <root_clip_rules.json>]
+                    [--max-memory-gb N] [--scratch <dir>] [--keep-bundles]
+
+endfield-dump vfx   --vfs <streaming_assets_path> --out <dir> --asset-path <regex>
+                    [--base-vfs <fallback_streaming_assets>] [--list] [--threads N]
+                    [--max-memory-gb N] [--scratch <dir>] [--keep-bundles]
+
+endfield-dump scene --vfs <streaming_assets_path> --out <dir> --scene-id <pc_streaming_id>
+                    [--base-vfs <fallback_streaming_assets>] [--list]
+```
+
+Guides: [Character Export](docs/character-export.md) · [VFX Export](docs/vfx-export.md) · [Scene Export](docs/scene-export.md) · [Shader Export Plan](docs/shader-export-plan.md).
+
+---
+
+### 3. Audio (`audio`)
+
+```bash
+# Raw WEM (fastest, ~6s for Chinese voice, 1.2 GB)
+endfield-dump audio --vfs ./StreamingAssets --out ./audio \
+    --language chinese --format wem --block voice --threads 16
+
+# WAV (PCM 16-bit, ~23s, 12 GB)
+endfield-dump audio --vfs ./StreamingAssets --out ./audio \
+    --language chinese --format wav --block voice --threads 16
+
+# VBR MP3 (~3m, ~2.7 GB)
+endfield-dump audio --vfs ./StreamingAssets --out ./audio \
+    --language chinese --format mp3 --mp3-quality high --block voice --threads 16
+
+# All languages and audio blocks (music + sfx + voice + audit)
+endfield-dump audio --vfs ./StreamingAssets --out ./audio \
+    --language all --format mp3 --block all --threads 16
+
+# Skip unmapped WEMs and PLUG containers
+endfield-dump audio --vfs ./StreamingAssets --out ./named-audio \
+    --language chinese --format wem --skip-unmapped
+
+# Filter operator paths before reading/decoding WEM payloads
+endfield-dump audio --vfs ./StreamingAssets --out ./operator-audio \
+    --language chinese --block voice --operator-only --format wem
+
+# Hot-update layer with base installation as AudioDialog fallback
+endfield-dump audio --vfs ./Endfield_HotUpdate/Endfield_Data/StreamingAssets \
+    --base-vfs ./Endfield/Endfield_Data/StreamingAssets --out ./hotfix-audio \
+    --language chinese --block hotfixaudio --skip-unmapped
+```
+
+Paths are resolved from `AudioDialog.bytes` (e.g., `voice/chinese/v1d1/characters/chr_0027_tangtang/chr_xxx_combat.mp3`; see [docs/audio-v144-mapping-issue.md](docs/audio-v144-mapping-issue.md)). Unmapped WEMs are written to `unmapped/<id>.{wem,wav,mp3}`. `--audio-filter <regex>` is case-insensitive and skips unmapped entries; `--operator-only` matches `Characters/chr_\d+`. Valid `PLUG` containers are preserved byte-for-byte under `plugins/<Block>/<PCK basename>/<id>.plug` during unfiltered exports, and excluded when `--skip-unmapped` or path filters are set.
+
+`nonvoice` selects `Audio`, `InitialAudio`, `AuditAudio`, and `HotfixAudio` (`HotfixAudio` may still contain voice). `hotfixaudio` selects the requested language blocks plus `HotfixAudio`. A sibling `<game>_HotUpdate` directory is auto-detected when starting from the base game without `--base-vfs`. An explicit `--base-vfs` only supplies `AudioDialog` when absent from the primary layer; it does not merge audio packages.
+
+| Option                   | Default  | Description                                                              |
+| ------------------------ | -------- | ------------------------------------------------------------------------ |
+| `--vfs <path>`           | required | StreamingAssets directory                                                |
+| `--out <dir>`            | required | Output directory                                                         |
+| `--language <l>`         | all      | chinese / english / japanese / korean / all                              |
+| `--format <f>`           | wem      | wem / wav / mp3 (wav/mp3 require `vgmstream-cli`)                        |
+| `--block <b>`            | all      | all / audio / initialaudio / auditaudio / voice / hotfixaudio / nonvoice |
+| `--vgmstream <path>`     | auto     | Path to `vgmstream-cli` (auto-detected)                                  |
+| `--ffmpeg <path>`        | auto     | Path to `ffmpeg` (auto-detected, for MP3)                                |
+| `--mp3-bitrate <kbps>`   | 192      | CBR bitrate (8-320)                                                      |
+| `--mp3-quality <q>`      | none     | VBR preset: best/high/medium/low/minimum or 0-9                          |
+| `--threads N`            | CPU      | Parallel decode threads                                                  |
+| `--skip-unmapped`        | false    | Only export resolved `AudioDialog` paths; skip PLUG                      |
+| `--audio-filter <regex>` | none     | Case-insensitive filter on mapped paths; skips unmapped and PLUG         |
+| `--operator-only`        | false    | Shorthand for `--audio-filter 'Characters/chr_\d+'`                      |
+| `--base-vfs <path>`      | none     | Fallback StreamingAssets for missing `AudioDialog` table                 |
+
+---
+
+### 4. Video (`video`)
+
+```bash
+# All video blocks (Video + AuditVideo): 464 USMs → 464 MP4s (~23s)
+endfield-dump video --vfs ./StreamingAssets --out ./video --format mp4 --block all --threads 16
+```
+
+Uses `ffmpeg` stream copy for MPEG-2 video + HCA/ADX audio without re-encoding.
 
 | Option            | Default  | Description                          |
 | ----------------- | -------- | ------------------------------------ |
@@ -537,86 +329,120 @@ references; use `--names` with `--manifest` to collect matches.
 | `--ffmpeg <path>` | auto     | Path to ffmpeg (auto-detected)       |
 | `--threads N`     | CPU      | Parallel conversion threads          |
 
-## Validation
+---
 
-Run the regression console program explicitly:
+### 5. Tables & Lua Scripts (`dump`)
+
+```bash
+# SparkBuffer → JSON (./out/Table/<TableName>.json, 629 files)
+endfield-dump dump --vfs ./StreamingAssets --out ./out --block Table
+
+# Auto-decrypted Lua scripts
+endfield-dump dump --vfs ./StreamingAssets --out ./out --block Lua
+```
+
+```text
+endfield-dump dump --vfs <streaming_assets_path> --out <dir> [--block <type>...] [--threads N]
+```
+
+Performs Stage 1 VFS decryption to disk: `Table` blocks decode to JSON, `Lua` blocks decrypt automatically, and all other blocks write raw decrypted payloads. Omit `--block` to dump all dumpable block types.
+
+---
+
+### 6. Original-Path Non-Media Assets (`original`)
+
+```bash
+# First two Bundle sources in source-path order
+endfield-dump original --vfs ./StreamingAssets --out ./original-sample \
+    --block Bundle --limit 2 --threads 1
+
+# All available supported blocks (lean output)
+endfield-dump original --vfs ./StreamingAssets --out ./original --threads 4
+
+# Single exact source with serialized .raw object bytes
+endfield-dump original --vfs ./StreamingAssets --out ./original-raw \
+    --source Bundle/Data/Bundles/Windows/main/3b7bfa16963dba2ba14f1976.ab --raw
+```
+
+Bundle names vary by game version; use `list --list-files` or `list --json` to locate exact `Block/source_path` identities (`--source` is case-sensitive and repeatable).
+
+In Unity bundles, `Texture2D` is decoded to PNG, renderable `Mesh` to OBJ, and `TextAsset` to raw bytes, with the converted extension appended (e.g., `texture.tga.png`). Material texture slots and Mesh auxiliary data (including skin/bind-pose fields) are written to `.Material.json` / `.Mesh.json`. Shaders also emit `.Shader.json` (properties, keywords, LOD/chunk info, conversion status); where supported, `.shader.txt` is diagnostic converter output, **not** original shader source. Streamed or unsupported shaders remain unresolved (use `--raw` to retain serialized bytes; see [docs/vfx-export.md](docs/vfx-export.md)).
+
+Subassets are written under `.subassets/<Type>/...`; objects without a resolved path are written under `_unmapped/...`. Other supported VFS files keep their source paths, and only `.lua` files are decrypted/normalized.
+
+Every processed object is recorded in `_index.jsonl` (source bundle, serialized file, path ID, class ID, source offset/size, output paths, status). `source_offset` is relative to the decompressed serialized file, not the outer bundle/chunk. `indexed` indicates no separate decoded file was written; empty textures and non-renderable meshes may be marked `raw_only` (which does not imply a `.raw` file was written). Failures are recorded as `decode_error` or `error` and return a nonzero exit code.
+
+| Mode          | Additional output                                     | Material/Mesh details                                               |
+| ------------- | ----------------------------------------------------- | ------------------------------------------------------------------- |
+| Default       | Decoded files + `_index.jsonl`                        | `.Material.json` / `.Mesh.json` / `.Shader.json` via `details_path` |
+| `--raw`       | Exact serialized `.raw` objects                       | Same as default, linked via `details_path`                          |
+| `--metadata`  | Per-object `.metadata.json`                           | Stored in metadata's `details` field                                |
+| `--resources` | Embedded streams in `_resources/` + resource metadata | Same as default unless `--metadata` is also set                     |
+| `--full`      | `--raw` + `--metadata` + `--resources`                | Stored in metadata's `details` field                                |
+
+Flags can be combined. Shared resource streams preserve non-media bytes and offsets, with known audio/video ranges zero-filled and documented in resource metadata. Audio/video blocks, media objects, and classified Table/JsonData blocks are excluded from `original`. Each run replaces `_index.jsonl` while leaving prior files in place; use a fresh `--out` directory when changing options.
+
+| Option                         | Default                | Description                                                                            |
+| ------------------------------ | ---------------------- | -------------------------------------------------------------------------------------- |
+| `--vfs <path>`                 | required               | StreamingAssets directory                                                              |
+| `--out <dir>`                  | required               | Output directory; `_index.jsonl` is replaced each run                                  |
+| `--block <type>`               | all supported, present | Repeatable; missing explicitly requested block is an error                             |
+| `--source <Block/source_path>` | none                   | Repeatable exact source identity; cannot combine with `--bundle-name` or `--limit`     |
+| `--bundle-name <regex>`        | none                   | Case-insensitive source-path filter; requires explicit Bundle and/or InitialBundle     |
+| `--limit N`                    | all                    | Positive source count in identity order; requires explicit Bundle and/or InitialBundle |
+| `--threads N`                  | min(CPU, 4)            | Stage 1 workers; scaled down by memory budget                                          |
+| `--max-memory-gb N`            | 4                      | 0.25–128 GiB worker/parser budget (not a hard RSS cap)                                 |
+| `--scratch <dir>`              | system temp dir        | Parent of a unique temporary export directory                                          |
+| `--raw`                        | false                  | Write serialized `.raw` objects alongside decoded output                               |
+| `--metadata`                   | false                  | Write per-object `.metadata.json`; moves Material/Mesh details into metadata           |
+| `--resources`                  | false                  | Extract embedded resource streams + metadata (media ranges zero-filled)                |
+| `--full`                       | false                  | Enable `--raw`, `--metadata`, and `--resources`                                        |
+| `--shader-index`               | false                  | Emit shader index details                                                              |
+| `--shader-program`             | none                   | `<platform-index:blob-index>` with `--shader-path-id` and `--shader-lod`               |
+| `--shader-compile-probe`       | false                  | Probe shader compilation (`--shader-probe-material`, `--shader-probe-*`)               |
+
+---
+
+### 7. VFS Index & Bundle Inspection (`list` / `inspect`)
+
+```bash
+# List BlockTypes or emit machine-readable index metadata
+endfield-dump list --vfs ./StreamingAssets
+endfield-dump list --vfs ./StreamingAssets --block Bundle --json > bundle-index.json
+
+# Inspect bundle internal object distribution or export matching references
+endfield-dump inspect --vfs ./StreamingAssets --limit 50
+endfield-dump inspect --vfs ./StreamingAssets --skip 10 --limit 2 \
+    --names 'M_ui_.*' --manifest ./inspect-matches.json
+```
+
+```text
+endfield-dump list    --vfs <streaming_assets_path> [--block <type>...] [--list-files | --json]
+endfield-dump inspect --vfs <streaming_assets_path> [--limit N] [--skip N] [--min-size N] [--names <regex>] [--manifest <json>]
+```
+
+* `list --json` reads block indexes only and outputs schema 1 JSON in stable order without version numbers or encrypted headers. Every selected block must exist; pass `--block` to avoid requesting absent optional blocks. `--json` cannot be combined with `--list-files`.
+* `inspect` sorts bundles by descending size before applying `--skip` (default `0`) and `--limit` (default `1`). `--names` is a case-sensitive regex; combine it with `--manifest` to emit matching named objects, container paths, and material references as a JSON array.
+
+## Validation
 
 ```bash
 dotnet run --project AnimeStudio.Endfield.Tests/AnimeStudio.Endfield.Tests.csproj -c Release
 ```
 
-Coverage includes embedded WEM offsets, PLUG preservation, named-audio policy,
-BundleManifest paths, original export output/options, OBJ geometry, resource
-redaction, short resource streams, VFS decompression bounds, and v4/v5 indexes.
-
-For additional read-only audio validation against installed data:
-
-```bash
-dotnet run --project AnimeStudio.Endfield.Tests/AnimeStudio.Endfield.Tests.csproj \
-    -c Release -- --vfs ./StreamingAssets
-```
-
-This optional check expects an Audio block with embedded bank media and
-unencrypted outer VFS entries for streamed-package header checks.
-
-### Small original-export smoke test
-
-The following two real sources were checked against an installed codeVersion 5
-snapshot on 2026-10-20. Choose equivalent sources if your game version has
-different bundle names.
-
-```bash
-dotnet AnimeStudio.Endfield.Cli/bin/Release/net9.0/endfield-dump.dll original \
-    --vfs ./StreamingAssets --out ./smoke-default --block Bundle \
-    --source Bundle/Data/Bundles/Windows/main/3b7bfa16963dba2ba14f1976.ab \
-    --source Bundle/Data/Bundles/Windows/main/f3a8ef9d8191bb91623cd9ff.ab \
-    --threads 1 --max-memory-gb 1
-```
-
-Repeat with a fresh `--out ./smoke-raw` directory and `--raw` to check additive
-raw output. Both runs exported 2 bundles / 4 objects with zero failures:
-
-- `M_ui_2d_regionmap_mist`: Material details contained 13 texture slots and 124 float properties.
-- `S_fx_pian_01`: OBJ contained 4 vertices and 2 triangles with valid vertex indices.
-- Material/Mesh details and the OBJ were byte-identical between default and raw modes; raw lengths matched indexed source sizes.
-
-This checks a small installed-data sample, not a complete asset export or Windows
-runtime validation. Set `ENDFIELD_DEBUG=1` to include full exception stacks for
-errors caught by the CLI's top-level handler.
+For installed-data audio checks, the `original`-export smoke test, and `ENDFIELD_DEBUG=1` usage, see [docs/validation.md](docs/validation.md).
 
 ## Performance
 
-Measured on Ryzen 16-core, 64GB RAM, NVMe + tmpfs (/dev/shm) scratch.
+Processes **257k bundles** end-to-end in **~9 min** (~70× faster than upstream `AnimeStudio.CLI`) without OOM. Full benchmarks and optimization breakdown: [docs/performance.md](docs/performance.md).
 
-| Scenario                                       | Count        | Time    | Output Size | Notes                                       |
-| ---------------------------------------------- | ------------ | ------- | ----------- | ------------------------------------------- |
-| Stage 1 full dump (Bundle)                     | 257,434      | 30.4 s  | —           | RSS 268 MB, byte-identical to fluffy-dumper |
-| Image extract full pipeline (no filter)        | 257k bundles | \~9 min | \~58 GB     | 16 threads, \~25k PNGs                      |
-| Image extract with classify + exclude-material | 257k bundles | \~9 min | \~50 GB     | 51 category dirs                            |
-| Table → JSON                                   | 629          | <1 s    | —           | byte-identical to fluffy-dumper             |
-| Lua decrypt                                    | 1,174        | <1 s    | —           | <br />                                      |
-| Audio WEM (Chinese voice)                      | 26,583       | 5.8 s   | 1.2 GB      | 16 threads                                  |
-| Audio WAV (Chinese voice)                      | 26,583       | 22.7 s  | 12 GB       | PCM 16-bit 48kHz                            |
-| Audio MP3 CBR 128 (Chinese voice)              | 26,583       | 2m 44s  | 1.8 GB      | 85% size reduction vs WAV                   |
-| Video USM → MP4 (all)                          | 464          | 22.7 s  | 4.9 GB      | ffmpeg stream copy                          |
+## Known Limitations
 
-### Optimizations over upstream AnimeStudio.CLI
+* **Character & AnimationClip export**: [`model`](docs/character-export.md) exports rigged FBX, decoded ACL bone/morph keyframes, and PNG textures on Windows x64. Custom game shaders and procedural Animator/gameplay parameters must be reconstructed in the target 3D tool; source material slots and unsupported binding classes are recorded in reports.
+* **Streamed PC scene export**: [`scene`](docs/scene-export.md) reconstructs static LOD0 mesh placements as FBX with material and PNG sidecars (verified on the character training room).
+* **Mesh export**: `original` exports renderable geometry as OBJ with auxiliary mesh data in JSON; it does not reconstruct a full FBX, rigged scene, or Unity project (empty/baked collision representations are recorded separately).
+* **Platform support**: Supported on Windows x64 (`Texture2DDecoder.Windows` + `Ooz.dll` bundled; audio/video require Windows builds of `vgmstream-cli` and `ffmpeg`) and Linux x64. macOS is untested.
 
-| Aspect             | AnimeStudio.CLI (upstream)    | EndfieldStudio                                      | Speedup                   |
-| ------------------ | ----------------------------- | --------------------------------------------------- | ------------------------- |
-| Pipeline           | Serial `foreach` over bundles | Channel-based producer/consumer, N-thread Stage 2+3 | \~16× (CPU bound)         |
-| PNG compression    | Always Level6 (slow)          | `--png-compression none/fast/default`, default fast | \~10× PNG write           |
-| Memory             | LOH never compacted           | Per-200-bundle LOH GC + memory budget cap           | OOM-safe at 250k+         |
-| Decryption scratch | Disk temp files               | /dev/shm tmpfs                                      | Zero disk IO mid-pipeline |
-| Audio backend      | None                          | vgmstream-cli + ffmpeg pipe                         | New capability            |
-| Video backend      | None                          | Native C# USM demuxer + ffmpeg copy                 | New capability            |
+## License
 
-End-to-end image extract: \~70× faster than upstream (524s vs \~10 hours estimated).
-
-## Known limitations
-
-- **Character and AnimationClip export**: the [`model` command](docs/character-export.md) exports rigged FBX, decoded ACL bone/morph keyframes, and PNG textures on Windows x64. Custom game shaders and procedural Animator/gameplay parameters require reconstruction in the destination software; source material slots and unsupported binding classes remain in reports.
-- **Streamed PC scene export**: the [`scene` command](docs/scene-export.md) reconstructs static LOD0 mesh placements as FBX with material and PNG sidecars. The character training room is a verified example.
-- **Mesh export**: `original` exports renderable geometry as OBJ and preserves auxiliary mesh data in JSON. It does not reconstruct a complete FBX, rigged scene, or Unity project; valid empty/baked collision representations are recorded separately.
-- **Windows builds**: supported (Texture2DDecoder.Windows + Ooz.dll are included). Audio/video pipelines need Windows builds of vgmstream-cli and ffmpeg. macOS untested.
-
+Released under the [MIT](LICENSE) license.

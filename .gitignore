@@ -2,7 +2,6 @@ dist/*
 
 # Local game asset exports, inventories, and validation output.
 /ExtractedAssets/
-/docs/
 /tools/
 /.vscode/
 
